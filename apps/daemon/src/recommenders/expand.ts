@@ -1,5 +1,5 @@
 import type { Recommender, Hit } from "./index.js";
-import { sourceFor, siteKeyOf, isAggregate } from "../data/index.js";
+import { sourceFor, siteKeyOf, coverKeys, isAggregate } from "../data/index.js";
 import type { Services } from "../services.js";
 import { unitIndex, unitKey } from "../service/same-company.js";
 import { openCampaigns } from "../service/deadlines.js";
@@ -75,7 +75,7 @@ function expandHits(s: Services, done: Set<string> | null): Hit[] {
       const rows = open.all(companyId) as { source_kind: string; apply_url: string; notice_url: string }[];
       if (!rows.length || rows.some((r) => !isAggregate(r.source_kind)) || twinHasJobs(companyId)) continue;
       const e = entryOf(rows.flatMap((r) => [r.apply_url, r.notice_url]).filter(Boolean));
-      if (e.url && done?.has(siteKeyOf(e.url))) continue;
+      if (e.url && done && coverKeys(e.url).some((k) => done.has(k))) continue;
       hits.push({ companyId, score: score + (e.readable ? 1 : 0), reason: `只有汇总表信息；${e.label}` });
     }
     // the group itself (国家能源集团, 中国石油): its sheet row lists a few majors or none, yet it hires across hundreds of
@@ -88,7 +88,7 @@ function expandHits(s: Services, done: Set<string> | null): Hit[] {
       const rows = open.all(id) as { source_kind: string; apply_url: string; notice_url: string }[];
       if (!rows.length || rows.some((r) => !isAggregate(r.source_kind))) continue;
       const e = entryOf(rows.flatMap((r) => [r.apply_url, r.notice_url]).filter(Boolean));
-      if (e.url && done?.has(siteKeyOf(e.url))) continue;
+      if (e.url && done && coverKeys(e.url).some((k) => done.has(k))) continue;
       hits.push({ companyId: id, score: 1, reason: `央国企集团条目，汇总表没写你的专业；${e.label}` });
     }
     return hits;

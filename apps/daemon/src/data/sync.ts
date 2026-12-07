@@ -1,5 +1,5 @@
 import type { WorkflowDef } from "../service/workflow.js";
-import { sources, sourceFor, siteKeyOf } from "./readers/index.js";
+import { sources, sourceFor, covers } from "./readers/index.js";
 import { FIELDS, guessColumns, tableToListings, type Columns, type Table } from "./sheet.js";
 import { httpContext } from "./http.js";
 import { ingest, recordFailedRun, type IngestResult, type Listed } from "./ingest.js";
@@ -190,7 +190,7 @@ export async function previewSource(ctx: DataContext, p: { url: string; columns?
   const url = p.url.trim();
   const src = sourceFor(url);
   if (!src?.fetch) throw Object.assign(new Error(`UNSUPPORTED_URL: 还认不出这个链接是哪种招聘站或表格：${url}`), { code: "UNSUPPORTED_URL" });
-  const subscribed = ctx.sources.find((c) => c.url && siteKeyOf(c.url) === siteKeyOf(url))?.id ?? null;
+  const subscribed = ctx.sources.find((c) => c.url && covers(c.url, url))?.id ?? null;
   const fields = (Object.keys(FIELDS) as (keyof typeof FIELDS)[]).map((field) => ({ field: field as string, label: FIELDS[field] as string, required: field === "company" }));
   const base = { source: src.id, name: src.name, subscribed, fields };
   if (!src.table) return { ...base, table: false, headers: [] as string[], columns: {} as Record<string, string>, rows: 0, posts: 0, companies: 0, sample: [] as { company: string; title: string; deadline: string; cities: string[]; url: string }[], problem: "" };

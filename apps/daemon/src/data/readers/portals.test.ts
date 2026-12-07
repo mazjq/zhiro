@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { zhilianUrl, itemToListing } from "./zhilian.js";
 import { iguopinUrl, pickNav, postToListing } from "./iguopin.js";
-import { sourceFor, siteKeyOf } from "./index.js";
+import { sourceFor, siteKeyOf, covers } from "./index.js";
 
 describe("智联校园 reader, offline parts", () => {
   it("claims branded group sites and campus job links, not the 社招 site", () => {
@@ -80,6 +80,11 @@ describe("飞书招聘: a link narrowed to a project that ended", () => {
     const out = await feishuJobs.fetch!({ id: "f", source: "feishu-jobs", url, name: "自变量机器人" }, ctx as any);
     expect(out.map((l) => l.title)).toEqual(["机器人算法实习生"]);
     expect(learned).toEqual([{ url: "https://x2-robot.jobs.feishu.cn/912130/position/list?keywords=&type=", widenedFrom: url }]);
+  });
+  it("the portal's subscription reads a link to one of its projects; a project's does not read the portal or another project", () => {
+    const portal = "https://x2-robot.jobs.feishu.cn/912130/position/list?keywords=&type=", a = `${portal}&project=7650350869535869227`, b = `${portal}&project=7650350869535869999`;
+    expect([covers(portal, a), covers(portal, portal), covers(a, a)]).toEqual([true, true, true]);
+    expect([covers(a, portal), covers(a, b), covers("https://other.jobs.feishu.cn/campus", a)]).toEqual([false, false, false]);
   });
 });
 

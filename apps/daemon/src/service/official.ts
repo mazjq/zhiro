@@ -1,6 +1,6 @@
 import { dataOf, type Services } from "../registry.js";
 import { NotFound } from "./domain.js";
-import { sourceFor, siteKeyOf } from "../data/index.js";
+import { sourceFor, siteKeyOf, coverKeys, covers } from "../data/index.js";
 import { addSource, runSource, saveSources, reasonOf, SYNC_REASONS } from "../data/index.js";
 import { listFacts } from "./profile.js";
 import { terms } from "../recommenders/common.js";
@@ -40,7 +40,7 @@ export function officialLinks(s: Services, companyId: string): { url: string; so
   for (const url of urls) {
     const src = sourceFor(url);
     if (!src?.fetch || out.some((o) => o.source === src.id && sameSite(o.url, url))) continue;
-    out.push({ url, source: src.id, configured: s.config.sources.some((c) => c.source === src.id && c.url && sameSite(c.url, url)) });
+    out.push({ url, source: src.id, configured: s.config.sources.some((c) => c.source === src.id && c.url && covers(c.url, url)) });
   }
   return out;
 }
@@ -66,7 +66,7 @@ export async function syncOfficial(s: Services, companyId: string, opts: { quiet
       message: SYNC_REASONS[reason] + (urls.length ? `：${urls.slice(0, 3).join("、")}。可以用 page.read 读页面，再用 listing.capture / deadline.report 记下来` : "。找到校招官网后用 listing.capture 接入") };
   }
   for (const l of links) {
-    let cfg = s.config.sources.find((c) => c.source === l.source && c.url && sameSite(c.url, l.url));
+    let cfg = s.config.sources.find((c) => c.source === l.source && c.url && covers(c.url, l.url));
     if (!cfg) { const added = addSource(dataOf(s), { url: l.url, name: co.name, cohort: "2027届", batch: "校招", auto: true }); cfg = s.config.sources.find((c) => c.id === added.id)!; }
     const r = await runSource(dataOf(s), cfg.id, opts);
     results.push(r.ok ? { url: l.url, source: l.source, ok: true, received: r.result.received, positionsNew: r.result.positionsNew, error: "", reason: "" } : { url: l.url, source: l.source, ok: false, received: 0, positionsNew: 0, error: r.error, reason: reasonOf(r.error) });
@@ -124,7 +124,8 @@ export function caredCompanies(s: Services): string[] {
 }
 
 /**
- * Startup housekeeping of auto-added subscriptions (the user's own are never touched): one per site, and only for
+ * Startup housekeeping of auto-added subscriptions (the user's own are never touched): one per site, none for one part
+ * of a site another subscription reads whole, and only for
  * companies still cared about — or that would be the moment their subscription went: a company 待展开 stops naming
  * because its site has been read is one whose subscription is doing its work, not one nobody cares about. What a
  * removed subscription alone had brought in is cleared by the tidy that follows (tidy.ts).
@@ -133,11 +134,11 @@ export function pruneAutoSources(s: Services): { before: number; after: number }
   const ids = [...new Set([...caredCompanies(s), ...expandable(s)])];
   const cared = new Set<string>();
   for (let i = 0; i < ids.length; i += 500) for (const r of s.domain.db.prepare(`select name from company where id in (${ids.slice(i, i + 500).map(() => "?").join(",")})`).all(...ids.slice(i, i + 500)) as { name: string }[]) cared.add(r.name);
-  const seen = new Set<string>();
+  const seen = new Set<string>(), all = new Set(s.config.sources.map((c) => (c.url ? siteKeyOf(c.url) : c.id)));
   const keep = s.config.sources.filter((c) => {
     const key = c.url ? siteKeyOf(c.url) : c.id;
     if (!c.auto || c.discover) { seen.add(key); return true; }
-    if (seen.has(key) || !cared.has(c.name ?? "")) return false;
+    if (seen.has(key) || !cared.has(c.name ?? "") || (c.url && coverKeys(c.url).slice(1).some((k) => all.has(k)))) return false;
     seen.add(key); return true;
   });
   const before = s.config.sources.length;

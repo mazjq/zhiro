@@ -5,7 +5,7 @@ import { spawnRun, readRun } from "./worker.js";
 import { researchTarget } from "./route.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { sources, sourceFor, siteKeyOf, isAggregate, addSource, removeSource, reasonOf, SYNC_REASONS, httpContext } from "../data/index.js";
+import { sources, sourceFor, siteKeyOf, covers, isAggregate, addSource, removeSource, reasonOf, SYNC_REASONS, httpContext } from "../data/index.js";
 import { killTree } from "./backends/cli.js";
 import { dropOrphanCampaigns } from "../service/tidy.js";
 
@@ -135,7 +135,7 @@ export async function apply(s: Services, oldId: string, oldUrl: string, a: Answe
   if (!r.posts) return keep("新地址读到了，但一个岗位都没有");
   const old = s.config.sources.find((c) => c.id === oldId);
   if (!old || old.url !== oldUrl) return keep("订阅在找的时候已经改过");
-  const ctx = dataOf(s), had = s.config.sources.some((c) => c.url && siteKeyOf(c.url) === siteKeyOf(a.url));
+  const ctx = dataOf(s), had = s.config.sources.some((c) => c.url && covers(c.url, a.url));
   addSource(ctx, { url: a.url, name: old.name ?? "", cohort: old.cohort, batch: old.batch, everyHours: old.everyHours, auto: old.auto === true });
   removeSource(ctx, oldId);
   dropOrphanCampaigns(s, oldId); // what only the old address brought, unless a person holds one of its posts

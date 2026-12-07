@@ -70,6 +70,9 @@ export const feishuJobs: Source = {
   detect: (url) => !!feishuTenant(url),
   // "/", "/index" and "/campus" of one tenant are one portal unless a 招聘项目 narrows it
   siteKey: (url) => { const t = feishuTenant(url)!; return `${t.tenant}${t.project ? "/" + t.project : ""}`; },
+  // the reader below widens a subscription whose project ended to the portal: a link to that project is then one the
+  // portal's subscription reads (not knowing it, every look at the company's links subscribed again: 2,826 of one portal)
+  wholeKey: (url) => { const t = feishuTenant(url)!; return t.project ? t.tenant : undefined; },
   async fetch(cfg, ctx: SourceContext) {
     const t = feishuTenant(cfg.url ?? "");
     if (!t) throw new Error(`BAD_URL: 不是飞书招聘的校招站：${cfg.url}`);
