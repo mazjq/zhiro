@@ -54,7 +54,9 @@ export async function runSource(ctx: DataContext, configId: string, opts: { quie
   // what the library knows, then what the reader finds out: kept on the subscription only when the read works
   const learned: Partial<SourceConfig> = { ...(src.hint?.(cfg, ctx.db) ?? {}) };
   try {
-    const listings = await src.fetch({ ...cfg, ...learned }, { ...httpContext(log, undefined, stats), learn: (p) => Object.assign(learned, p) });
+    const held = ctx.db.prepare("select p.jd_text d from source_listing l join position p on p.id = l.position_id where l.provider = ? and l.external_id = ? limit 1");
+    const have = (id: string) => (held.get(src.id, id) as { d: string } | undefined)?.d.trim() || undefined;
+    const listings = await src.fetch({ ...cfg, ...learned }, { ...httpContext(log, undefined, stats), learn: (p) => Object.assign(learned, p), have });
     const read = cost();
     if (Object.entries(learned).some(([k, v]) => cfg[k] !== v)) {
       log(`${cfg.id}: 记下 ${JSON.stringify(learned)}`);

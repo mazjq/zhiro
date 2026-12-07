@@ -62,7 +62,7 @@ describe("Moka on a DingTalk host", () => {
       fetchJson: async (u: string) => {
         asked.push(new URL(u).host);
         if (u.startsWith("https://app.mokahr.com")) throw new Error("API error: 未找到对应的官网");
-        return { code: 0, data: { jobs: [{ id: "j1", title: "嵌入式工程师", commitment: "校招", locations: [{ provinceName: "浙江", cityName: "杭州" }] }] } };
+        return { code: 0, data: { jobs: [{ id: "j1", title: "嵌入式工程师", commitment: "校招", jobDescription: "<p>负责嵌入式软件开发</p>", locations: [{ provinceName: "浙江", cityName: "杭州" }] }] } };
       } };
     const out = await moka.fetch!({ id: "m", source: "moka", name: "示例科技", url: "https://app135149.eapps.dingtalkcloud.com/campus-recruitment/demo/100004103#/" }, ctx as any);
     expect(asked).toEqual(["app.mokahr.com", "app135149.eapps.dingtalkcloud.com"]);
@@ -95,6 +95,27 @@ describe("a failure names what can be done about it", () => {
     const { rootIdsOf } = await import("./zhilian.js");
     const html = '<script type="module" src="../assets/career-1.js"></script>', js = 'globalData$1={companyId:"CZ136160381",companyNumber:"13616039",xiaozhaoId:"",scene:"cam"}';
     expect(await why(rootIdsOf("https://shilidesign.zhaopin.com/career/index.html", ctxOf({ fetchText: async (u: string) => (/\.js$/.test(u) ? js : html) }) as any))).toBe("ELSEWHERE");
+  });
+});
+
+describe("Moka: a tenant whose list carries no description", () => {
+  it("asks the site for each post once: what the library holds is kept, a post that does not answer stays without", async () => {
+    const { moka } = await import("./moka.js");
+    const asked: string[] = [];
+    const list = [{ id: "j1", title: "端到端算法工程师", commitment: "全职" }, { id: "j2", title: "运动控制工程师", commitment: "全职" }, { id: "j3", title: "电机控制工程师", commitment: "全职" },
+      { id: "j4", title: "测试工程师", commitment: "全职", jobDescription: "<p>列表里就有</p>" }];
+    const ctx = { sleep: async () => {}, log: () => {}, fetchText: async () => "", have: (id: string) => (id === "j2" ? "类型: 全职\n库里已有的描述" : undefined),
+      fetchJson: async (u: string, o: any) => {
+        if (u.startsWith("https://app.mokahr.com")) throw new Error("API error: 未找到对应的官网"); // the plain answers of a tenant's own host
+        if (/website\/jobs\/v2$/.test(u)) return { success: true, data: { jobs: list } };
+        const id = JSON.parse(o.body).jobId; asked.push(id);
+        if (id === "j3") throw new Error("SITE_DOWN: HTTP 500 x");
+        return { success: true, data: { id, title: "端到端算法工程师", commitment: "全职", department: { name: "智能驾驶事业部" }, jobDescription: "<p>岗位职责</p><p>参与端到端模型架构设计</p>" } };
+      } };
+    const out = await moka.fetch!({ id: "m", source: "moka", name: "示例汽车电子", url: "https://app135150.eapps.dingtalkcloud.com/campus-recruitment/shili/168626#/jobs" }, ctx as any);
+    expect(asked).toEqual(["j1", "j3"]);
+    expect(out.map((l) => l.description)).toEqual(["类型: 全职\n部门: 智能驾驶事业部\n岗位职责 参与端到端模型架构设计", "类型: 全职\n库里已有的描述", "类型: 全职", "类型: 全职\n列表里就有"]);
+    expect(out[0].orgUnit).toBe("智能驾驶事业部");
   });
 });
 
