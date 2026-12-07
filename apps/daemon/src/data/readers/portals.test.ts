@@ -8,6 +8,7 @@ describe("智联校园 reader, offline parts", () => {
     expect(zhilianUrl("https://cssc.zhaopin.com/")).toEqual({ host: "cssc.zhaopin.com", job: undefined });
     expect(zhilianUrl("https://xiaoyuan.zhaopin.com/job/CCL1226837610J40895569705")?.job).toBe("CCL1226837610J40895569705");
     expect(zhilianUrl("https://www.zhaopin.com/companydetail/CZL1226837610.htm")).toBeNull();
+    expect(zhilianUrl("https://shili2027.zhaopin.com/zk/#/notice_new?prantMenuid=c0cc")).toBeNull(); // 招考, not campus
     expect(sourceFor("https://cssc.zhaopin.com/index.html")?.id).toBe("zhilian");
     expect(siteKeyOf("https://cssc.zhaopin.com/a")).toBe(siteKeyOf("https://cssc.zhaopin.com/b"));
   });
@@ -66,6 +67,34 @@ describe("Moka on a DingTalk host", () => {
     const out = await moka.fetch!({ id: "m", source: "moka", name: "示例科技", url: "https://app135149.eapps.dingtalkcloud.com/campus-recruitment/demo/100004103#/" }, ctx as any);
     expect(asked).toEqual(["app.mokahr.com", "app135149.eapps.dingtalkcloud.com"]);
     expect(out.map((l) => [l.title, l.url, l.publisher, l.locations])).toEqual([["嵌入式工程师", "https://app135149.eapps.dingtalkcloud.com/campus-recruitment/demo/100004103#/job/j1", "moka:demo", ["浙江 杭州"]]]);
+  });
+});
+
+describe("a failure names what can be done about it", () => {
+  const ctxOf = (o: Partial<Record<"fetchJson" | "fetchText", (u: string, init?: any) => Promise<any>>>, learned: any[] = []) => ({ sleep: async () => {}, log: () => {}, learn: (p: any) => learned.push(p), fetchText: async () => "", fetchJson: async () => ({}), ...o });
+  const why = (p: Promise<unknown>) => p.then(() => "ok", (e) => String(e.message).split(":")[0]);
+  it("国聘: a job link whose post is gone is a stale link; once read, the company is kept and the post is not asked for again", async () => {
+    const { iguopin } = await import("./iguopin.js");
+    const url = "https://www.iguopin.com/job/detail?id=215266494789977626";
+    expect(await why(iguopin.fetch!({ id: "g", source: "iguopin", url }, ctxOf({ fetchJson: async () => ({ code: 2001, msg: "数据不存在。" }) }) as any))).toBe("LINK_STALE");
+    const learned: any[] = [], asked: string[] = [];
+    const fetchJson = async (u: string) => { asked.push(u); return /jobs\/v1\/info/.test(u) ? { code: 200, data: { company_id: "10685" } } : { code: 200, data: { list: [], total: 0 } }; };
+    await iguopin.fetch!({ id: "g1", source: "iguopin", url }, ctxOf({ fetchJson }, learned) as any).catch(() => {});
+    expect(learned).toEqual([{ rootId: "10685" }]);
+    asked.length = 0;
+    await iguopin.fetch!({ id: "g2", source: "iguopin", url, rootId: "10685" } as any, ctxOf({ fetchJson }) as any).catch(() => {});
+    expect(asked.some((u) => /jobs\/v1\/info/.test(u))).toBe(false);
+  });
+  it("大易: a site closed is gone; 51job: an employer page that answers error to everything is gone", async () => {
+    const { dayee } = await import("./dayee.js");
+    const { job51 } = await import("./job51.js");
+    expect(await why(dayee.fetch!({ id: "d", source: "dayee", url: "https://wecruit.hotjob.cn/SU6056b00a0dcad424d03e153d/pb/index.html" }, ctxOf({ fetchJson: async () => ({ type: "error", state: "500", msg: "该官网已关闭，无法继续访问!" }) }) as any))).toBe("SITE_GONE");
+    expect(await why(job51.fetch!({ id: "j", source: "job51", url: "https://xym.51job.com/wechat/vuectmjobs/#/index?id=04c47319-123b-4fb9-8f3b-7472544b1346" }, ctxOf({ fetchText: async () => "{status:'error'}" }) as any))).toBe("SITE_GONE");
+  });
+  it("智联: a site built without a campus id is an introduction page, its posts are elsewhere", async () => {
+    const { rootIdsOf } = await import("./zhilian.js");
+    const html = '<script type="module" src="../assets/career-1.js"></script>', js = 'globalData$1={companyId:"CZ136160381",companyNumber:"13616039",xiaozhaoId:"",scene:"cam"}';
+    expect(await why(rootIdsOf("https://shilidesign.zhaopin.com/career/index.html", ctxOf({ fetchText: async (u: string) => (/\.js$/.test(u) ? js : html) }) as any))).toBe("ELSEWHERE");
   });
 });
 

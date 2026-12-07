@@ -37,12 +37,16 @@ export function pickNav(nav: any[], path: string): any | undefined {
   return jobs.find((n) => n.route === path) ?? jobs.find((n) => /校/.test(n.title ?? "")) ?? jobs[0];
 }
 
-async function queryOf(url: string, ctx: SourceContext): Promise<Query & { companyId?: string }> {
-  const t = iguopinUrl(url);
+async function queryOf(cfg: SourceConfig, ctx: SourceContext): Promise<Query & { companyId?: string }> {
+  const url = cfg.url ?? "", t = iguopinUrl(url);
   if (!t) throw new Error(`BAD_URL: 不是国聘链接：${url}`);
   if (t.kind === "company") return { projectIds: [], companyId: t.id, nature: [CAMPUS] };
   if (t.kind === "job") {
-    const j = await api(ctx, `/api/jobs/v1/info?id=${t.id}`);
+    // a job link stands for its company. The post goes when it closes: the company is kept from the first read, and a
+    // link whose post went before that says so (it read 「官网改版」, which nobody could act on)
+    if (cfg.rootId) return { projectIds: [], companyId: String(cfg.rootId), nature: [CAMPUS] };
+    const j = await api(ctx, `/api/jobs/v1/info?id=${t.id}`).catch((e: Error) => { throw /：2001\b|数据不存在/.test(e.message) ? new Error(`LINK_STALE: 国聘：链接里的岗位已下线，认不出是哪家公司 ${url}`) : e; });
+    ctx.learn?.({ rootId: String(j.company_id) });
     return { projectIds: [], companyId: String(j.company_id), nature: [CAMPUS] };
   }
   const d = await api(ctx, `/api/activity/exclusive/v1/info?domain=${t.tenant}`);
@@ -110,7 +114,7 @@ export const iguopin: Source = {
   siteKey: (url) => { const t = iguopinUrl(url)!; return t.kind === "tenant" ? t.tenant! : `${t.kind}/${t.id}`; },
   async fetch(cfg, ctx) {
     if (cfg.discover) return discover(cfg, ctx);
-    const q = await queryOf(cfg.url ?? "", ctx);
+    const q = await queryOf(cfg, ctx);
     return pullOnce(`iguopin:${JSON.stringify(q)}`, async () => {
     const out: Listing[] = [];
     const seen = new Set<string>();

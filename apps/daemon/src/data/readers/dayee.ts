@@ -83,7 +83,7 @@ export const dayee: Source = {
       const r: any = await ctx.fetchJson(`https://wecruit.hotjob.cn/wecruit/positionInfo/${op}/${t.su}?iSaJAx=isAjax&request_locale=zh_CN&t=${Date.now()}`, {
         method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(Object.entries(form).map(([k, v]) => [k, String(v)])).toString(),
       });
-      if (String(r?.state) !== "200") throw new Error(`${/官网不存在/.test(JSON.stringify(r)) ? "SITE_GONE" : "SCHEMA_CHANGED"}: 大易 ${op}：${r?.Exception?.message ?? JSON.stringify(r).slice(0, 120)}`);
+      if (String(r?.state) !== "200") throw new Error(`${/官网不存在|官网已关闭/.test(JSON.stringify(r)) ? "SITE_GONE" : "SCHEMA_CHANGED"}: 大易 ${op}：${r?.Exception?.message ?? JSON.stringify(r).slice(0, 120)}`);
       await ctx.sleep(250);
       return r.data;
     };

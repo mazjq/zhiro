@@ -2,6 +2,25 @@ import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import type { SourceContext } from "./types.js";
 
+/**
+ * Is it this machine that is off the network? Asked only after a read failed on the way to a site, and remembered for a
+ * minute. One evening without a network had every site read that hour recorded as 「官网打不开」: 266 notices and the
+ * subscriptions of that hour, shown as broken for a week.
+ * ponytail: three names the readers read anyway, by DNS only — a network that resolves names and carries nothing still
+ * counts as up; a real request to one of them if that ever happens.
+ */
+const PROBES = ["app.mokahr.com", "www.iguopin.com", "xiaoyuan.zhaopin.com"];
+let net: { at: number; down: boolean } | null = null;
+export async function machineOffline(): Promise<boolean> {
+  if (!net || Date.now() - net.at > 60_000) net = { at: Date.now(), down: await Promise.any(PROBES.map((h) => lookup(h))).then(() => false, () => true) };
+  return net.down;
+}
+/** The check in use: the daemon sets `offline` to machineOffline (main.ts); unset, a failed read is always the site's. */
+export const netCheck: { offline?: () => Promise<boolean> } = {};
+const ON_THE_WAY = /ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|ECONNREFUSED|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|fetch failed/;
+/** A read that failed because this machine is off the network says nothing about the site. */
+export const failedOffline = async (error: string): Promise<boolean> => ON_THE_WAY.test(error) && !!(await netCheck.offline?.());
+
 /** Minimal http context; providers vendored from career-ops expect fetchJson/fetchText/sleep. */
 export function httpContext(log: (m: string) => void = () => {}, signal?: AbortSignal, stats?: { requests: number }): SourceContext {
   const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36";
