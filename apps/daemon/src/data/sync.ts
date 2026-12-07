@@ -1,7 +1,7 @@
 import type { WorkflowDef } from "../service/workflow.js";
 import { sources, sourceFor, covers } from "./readers/index.js";
 import { FIELDS, guessColumns, tableToListings, type Columns, type Table } from "./sheet.js";
-import { httpContext } from "./http.js";
+import { httpContext, failedOffline } from "./http.js";
 import { ingest, recordFailedRun, type IngestResult, type Listed } from "./ingest.js";
 import { incompleteWhy, type DataContext, type SourceConfig } from "./types.js";
 import { saveSources } from "./subscriptions.js";
@@ -11,7 +11,7 @@ export const SYNC_REASONS: Record<string, string> = {
   NO_OFFICIAL_LINK: "还没有这家公司的官网招聘链接", UNSUPPORTED_PLATFORM: "官网用的招聘系统还读不了", TIMEOUT: "官网超时没响应", LOGIN_REQUIRED: "官网要登录才能看",
   BLOCKED: "被官网拦了（验证码或访问限制）", SCHEMA_CHANGED: "官网改版，读取方式要更新", DECRYPT_FAILED: "官网返回的数据解不开", ZERO_POSTS: "官网读到了，但一个岗位都没有",
   SITE_DOWN: "官网打不开", SITE_GONE: "招聘站已撤或换了地址", LINK_STALE: "链接指向的岗位已下线，要换成公司的招聘主页",
-  ELSEWHERE: "这里只是宣传页，岗位在公司的另一个招聘系统上", FAILED: "读取失败",
+  ELSEWHERE: "这里只是宣传页，岗位在公司的另一个招聘系统上", FAILED: "读取失败", OFFLINE: "这台电脑现在连不上网",
   NOT_PUBLIC: "表格没有公开，读不到", BAD_URL: "链接不是这类招聘站的地址", NO_COMPANY_COLUMN: "没认出哪一列是公司", EMPTY_TABLE: "表格读到了，但没有一行能成岗位", FILE_NOT_FOUND: "找不到这个文件",
 };
 /** The reasons that mean "look for the new address" (agent/relocate.ts). */
@@ -77,6 +77,8 @@ export async function runSource(ctx: DataContext, configId: string, opts: { quie
     return { ok: true, result, listed };
   } catch (e: any) {
     const error = String(e?.message ?? e);
+    // this machine is off the network: nothing was learnt about the site, and nothing is recorded against it
+    if (await failedOffline(error)) return { ok: false, error: `OFFLINE: 这台电脑现在连不上网（${cfg.name ?? cfg.id} 没读）` };
     recordFailedRun(ctx, src.id, cfg.id, error, cost());
     // the address is wrong, not the reading: waiting will not fix it, someone has to find where the jobs went
     if (MOVED.has(reasonOf(error))) ctx.onMoved?.(cfg.id, error);
@@ -109,13 +111,16 @@ export function listSources(ctx: DataContext) {
  * row, then at the subscription's own pace — for as long as the subscription exists. (The engine gives a failing step
  * five tries and then stops for good; 253 of 1,416 subscriptions had gone quiet that way by 2026-10-12.)
  *
+ * A read that failed because this machine was off the network is neither recorded nor counted: it is tried again in a
+ * quarter of an hour.
+ *
  * What trying again cannot fix soon — a block, a login, a site whose format changed — gets no quick retries and waits
  * twice as long each time, up to a week: hammering a block makes it worse, and a changed site needs new code, not
  * another read (2026-10-14…28: 106 subscriptions failed every day for two weeks). A site that answers with no posts
  * keeps its pace: its new season can open any day. A reader fixed in a new version does not wait out that week
  * (`wakeAfterUpgrade`).
  */
-const RETRY_SOON_MS = 60 * 60_000, SOON_TRIES = 3, WEEK_MS = 7 * 24 * 3600_000;
+const RETRY_SOON_MS = 60 * 60_000, SOON_TRIES = 3, WEEK_MS = 7 * 24 * 3600_000, OFFLINE_RETRY_MS = 15 * 60_000;
 const STUCK = new Set(["BLOCKED", "LOGIN_REQUIRED", "SCHEMA_CHANGED", "DECRYPT_FAILED", "SITE_GONE", "LINK_STALE", "ELSEWHERE"]);
 export function retryAfter(error: string, failures: number, pace: number): number {
   if (STUCK.has(reasonOf(error))) return Math.max(pace, Math.min(WEEK_MS, pace * 2 ** (failures - 1)));
@@ -139,6 +144,8 @@ export function sourceScan(ctx: DataContext): WorkflowDef {
         const hours = cfg.everyHours ?? 24;
         if (hours <= 0) return { type: "done" };
         const pace = hours * 3600_000;
+        // the machine was off the network: not a failure of the site — no count, no backoff, tried again soon
+        if (!r.ok && reasonOf(r.error) === "OFFLINE") return { type: "sleep", until: new Date(Date.now() + OFFLINE_RETRY_MS).toISOString(), checkpoint: { ...checkpoint } };
         if (!r.ok) {
           const failures = (checkpoint?.failures ?? 0) + 1;
           return { type: "sleep", until: new Date(Date.now() + retryAfter(r.error, failures, pace)).toISOString(), checkpoint: { ...checkpoint, failures, lastError: r.error } };

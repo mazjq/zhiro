@@ -8,6 +8,7 @@ import { lockVault } from "../lock.js";
 import { sources } from "./readers/index.js";
 import { addSource, saveSources } from "./subscriptions.js";
 import { sourceScan, scheduleSources, retryAfter, reasonOf, wakeAfterUpgrade } from "./sync.js";
+import { netCheck } from "./http.js";
 import { dataCodeFingerprint } from "./fingerprint.js";
 import { ingest } from "./ingest.js";
 import { incomplete, type DataContext, type Listing, type Source, type SourceConfig } from "./types.js";
@@ -16,7 +17,7 @@ import { incomplete, type DataContext, type Listing, type Source, type SourceCon
 let answer: () => Listing[] = () => [];
 const L = (id: string, title: string): Listing => ({ externalId: id, url: `https://jobs.flaky.example/acme/${id}`, title, company: "示例重工", locations: [], publisher: "flaky:acme", grade: "官方", isOriginal: true, confidence: 0.9, cohort: "2027届", batch: "校招" });
 const flaky: Source = { id: "flaky", name: "示例站", mode: "pull", describe: "测试用", detect: (u) => u.startsWith("https://jobs.flaky.example/"), siteKey: (u) => new URL(u).pathname.split("/")[1], fetch: async () => answer() };
-afterEach(() => { delete sources.flaky; });
+afterEach(() => { delete sources.flaky; delete netCheck.offline; });
 
 function open(dir: string) {
   const db = openDb(join(dir, "t.db"));
@@ -122,6 +123,27 @@ describe("a subscription keeps being pulled", () => {
     await workflows.tick(later(wf(db).next));
     expect(db.prepare("select title, status from position order by title").all()).toEqual([{ title: "仿真工程师", status: "open" }, { title: "控制算法工程师", status: "open" }, { title: "电机控制工程师", status: "open" }]);
     expect(db.prepare("select complete from scan_run order by started_at desc limit 1").get()).toEqual({ complete: 0 });
+  });
+
+  it("a read that failed while this machine was off the network is not held against the site", async () => {
+    const { db, workflows, ctx } = setup();
+    answer = () => { throw new Error("SITE_DOWN: ENOTFOUND https://jobs.flaky.example/acme"); };
+    addSource(ctx, { url: "https://jobs.flaky.example/acme", name: "示例重工" });
+    scheduleSources(ctx);
+    netCheck.offline = async () => true;
+    await workflows.tick();
+    expect(runs(db).n).toBe(0); // nothing recorded
+    const soon = Date.parse(wf(db).next!) - Date.now();
+    expect(soon).toBeGreaterThan(10 * 60_000); expect(soon).toBeLessThan(20 * 60_000);
+    // back on the network and the site still does not resolve: now it is the site
+    netCheck.offline = async () => false;
+    await workflows.tick(later(wf(db).next));
+    expect(runs(db)).toEqual({ n: 1, failed: 1 });
+    // an answer of the site (a block) is the site's, whatever the network check would say
+    netCheck.offline = async () => true;
+    answer = () => { throw new Error("BLOCKED: HTTP 403 x"); };
+    await workflows.tick(later(wf(db).next));
+    expect(runs(db)).toEqual({ n: 2, failed: 2 });
   });
 
   it("gone is not down: a missing site or page needs a new address, a site that is down needs time", () => {

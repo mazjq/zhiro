@@ -5,7 +5,7 @@ import type { Services } from "../services.js";
 import { now } from "../db.js";
 import { httpContext } from "../data/index.js";
 import { fetchArticle, extractNotice, noticeToListings } from "../service/extract.js";
-import { ingest, recordFailedRun } from "../data/index.js";
+import { ingest, recordFailedRun, failedOffline } from "../data/index.js";
 
 /**
  * capture_recheck: campaigns that came from a captured notice (push source) have no scheduled pull.
@@ -29,6 +29,8 @@ export function captureRecheck(s: Services): WorkflowDef {
           const a = await fetchArticle(url, httpContext());
           text = a.text; title = a.title;
         } catch (e: any) {
+          // this machine is off the network: the page is not 「不可达」, it was not asked. Again in an hour.
+          if (await failedOffline(String(e?.message ?? e))) return { type: "sleep", until: new Date(Date.now() + 3600_000).toISOString(), checkpoint: { ...checkpoint } };
           const fails = (checkpoint?.fails ?? 0) + 1;
           recordFailedRun(s.domain, "capture", campaignId, `recheck: ${String(e?.message ?? e).slice(0, 200)}`);
           if (fails >= 2 && !/页面不可达/.test(c.notes)) {
