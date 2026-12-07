@@ -230,6 +230,18 @@ describe.skipIf(!CHROME)("技能逐条填；列表里的一行不记成基本信
   }, 90_000);
 });
 
+describe("打开的是「页面不存在」", () => {
+  it("a not-found address or a short page that says so is a dead page; a list of posts or a long page that mentions it is not", async () => {
+    const { deadPage } = await import("./apply-run.js");
+    expect(deadPage("https://wecruit.hotjob.cn/SU66cdaa3d1c240e39b5dccc8f/mc/notFound?prompt=500", "")).toBe(true);
+    expect(deadPage("https://jobs.example.cn/campus/detail?id=1", "抱歉，您访问的页面不存在\n返回首页")).toBe(true);
+    expect(deadPage("https://jobs.example.cn/campus/detail?id=1", "该职位已下线")).toBe(true);
+    expect(deadPage("https://jobs.example.cn/campus/list", "职位列表\n控制算法工程师\n立即申请")).toBe(false);
+    expect(deadPage("https://jobs.example.cn/campus/help", "常见问题：提示「页面不存在」怎么办？".padEnd(500, "。"))).toBe(false);
+    expect(deadPage("https://jobs.example.cn/campus/notFoundation", "")).toBe(false);
+  });
+});
+
 describe("提交之后 (N7): success beside a form that is still there", () => {
   const f = (label: string, disabled = false) => ({ label, disabled });
   const known = new Set(["姓名", "邮箱", "手机号码", "最高学历"]);

@@ -135,6 +135,15 @@ const CONFIRMING = /确定(要)?提交|确认提交|是否提交|提交吗|提�
 const CHECK_PAGE = /核对|预览|确认提交|确定提交|提交前|确认(以下|以上|您的|你的|所填|填写的?|个人)?信息|信息(无误|是否正确|确认)|检查(一下|以下|您的|你的)?(信息|填写)|最后确认|确认无误/;
 /** Whole lines that were not on the earlier page (N18; whole lines, not substrings — 「提交成功」 is not part of 「提交成功后不可修改」, N20). */
 const newLines = (text: string, earlier: string): string => { const had = new Set(earlier.split(/\n+/).map((l) => l.trim())); return text.split(/\n+/).map((l) => l.trim()).filter((l) => l && !had.has(l)).join("\n"); };
+/**
+ * The page says there is nothing here: the address is a not-found page, or a short page whose words say so. Without
+ * this the run asked the user to 「点开这个职位」 on a page that has none (大易 sends a program-driven browser to
+ * /notFound?prompt=500; a post taken down opens the same way). Exported for tests.
+ */
+export function deadPage(url: string, text: string): boolean {
+  if (/\/(notFound|404)([/?#]|$)/i.test(url)) return true;
+  return text.trim().length < 400 && /页面(不存在|走丢了|找不到了?)|找不到(该|此|这个)?页面|404\s*not\s*found|page not found|官网(不存在|已关闭)|(职位|岗位)(不存在|已下线|已关闭|已结束|已停止招聘)/i.test(text);
+}
 const LOGIN = /扫码登录|微信登录|验证码登录|密码登录|短信登录|请先登录|登录后|sign in|log in/i;
 const JOB_PAGE = /职位(列表|名称|类别|搜索|详情)|岗位(列表|名称|详情)|查看详情|立即申请|我要应聘|投递简历|申请职位/;
 
@@ -233,6 +242,7 @@ async function tick(s: Services): Promise<void> {
   if (where?.level === "不支持") return set(s, { state: "待你操作", reason: `${where.name}：${where.note}` });
   const hasPassword = form.fields.some((f) => f.type === "password" || /密码|验证码/.test(f.label + f.placeholder));
   if (labelled.length < 5) {
+    if (deadPage(page.url(), text)) return set(s, { state: "待你操作", reason: "这个链接在专用浏览器里打开的是「页面不存在」：岗位可能已经下线，也可能这个网站不让由程序打开的浏览器进。请用你自己的浏览器打开岗位链接看一眼：能打开就在那边投，打不开就是岗位撤了" });
     // D13: a job listing whose header offers 「扫码登录」 is not a login wall — the user needs to open a position first
     if (hasPassword || (LOGIN.test(text) && !JOB_PAGE.test(text))) return set(s, { state: "待你操作", reason: "请在浏览器里登录（扫码）" });
     const job = run.title.split(" · ")[1] ?? run.title;
