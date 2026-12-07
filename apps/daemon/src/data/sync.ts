@@ -24,7 +24,7 @@ export function reasonOf(error: string): string {
   if (/\b(403|429)\b|captcha|验证码|forbidden/i.test(error)) return "BLOCKED";
   if (/decrypt|解密/i.test(error)) return "DECRYPT_FAILED";
   // gone (the platform says the site does not exist, or the page is not there) is not down: one waits, the other needs a new address
-  if (/未找到对应的官网|官网不存在|\b(404|410)\b/.test(error)) return "SITE_GONE";
+  if (/未找到对应的官网|官网不存在|官网已关闭|\b(404|410)\b/.test(error)) return "SITE_GONE";
   if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|fetch failed|\b5\d\d\b/i.test(error)) return "SITE_DOWN";
   if (/没找到有岗位|没有岗位/.test(error)) return "ZERO_POSTS";
   if (/JSON|Unexpected token|返回异常|not iterable|undefined|parameter error|没找到企业编号|没有换到/i.test(error)) return "SCHEMA_CHANGED";

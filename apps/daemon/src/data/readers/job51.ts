@@ -205,7 +205,9 @@ export const job51: Source = {
       const info = await api("getctminfo", { CtmID: id, Token: token }).catch(() => ({}));
       const jobs: any[] = [];
       for (let p = 1; p <= (cfg.maxPages ?? 200); p++) {
-        const d = await api("getjobslistbyarea", { CtmID: id, PageIndex: p, areaname: "", keyword: "", funtypecode: "", token });
+        // an employer page taken down answers {status:'error'} to everything, its own name included
+        const d = await api("getjobslistbyarea", { CtmID: id, PageIndex: p, areaname: "", keyword: "", funtypecode: "", token })
+          .catch((e: Error) => { throw p === 1 && !Object.keys(info ?? {}).length && /status:'error'/.test(e.message) ? new Error(`SITE_GONE: 51job：这个雇主的校招页已经撤了 ${cfg.url ?? id}`) : e; });
         jobs.push(...(d.records ?? []));
         if (p >= Number(d.pagecount ?? 1)) break;
       }

@@ -66,6 +66,7 @@ describe("待展开 and the start-up tidying of subscriptions agree", () => {
       { id: "feishu-jobs-示例机器人", source: "feishu-jobs", name: "示例机器人", url: portal, widenedFrom: ended, auto: true, enabled: true },
       { id: "feishu-jobs-示例机器人-2", source: "feishu-jobs", name: "示例机器人", url: portal, widenedFrom: next, auto: true, enabled: true },
       { id: "feishu-jobs-示例机器人-3", source: "feishu-jobs", name: "示例机器人", url: next, auto: true, enabled: true },
+      { id: "zhilian-示例机器人", source: "zhilian", name: "示例机器人", url: "https://shili2027.zhaopin.com/zk/#/notice_new", auto: true, enabled: true }, // 招考: its reader no longer takes it
     ];
     const s: Services = createServices({ db: db, config: testConfig(dir, { sources }) });
     const row = (o: Partial<Listing>): Listing => ({ externalId: "r1", url: ended, title: "控制算法工程师", company: "示例机器人", locations: ["深圳"], publisher: "汇总表", grade: "聚合", isOriginal: false, confidence: 1, cohort: "2027届", batch: "秋招", ...o });
@@ -75,7 +76,7 @@ describe("待展开 and the start-up tidying of subscriptions agree", () => {
     expect(officialLinks(s, id).map((l) => l.configured)).toEqual([true]);
     expect(addSource(dataOf(s), { url: next, name: "示例机器人", auto: true }).id).toBe("feishu-jobs-示例机器人");
     // what the loop left behind goes at the next start: the copies, and the one still narrowed to a project
-    expect(pruneAutoSources(s)).toEqual({ before: 3, after: 1 });
+    expect(pruneAutoSources(s)).toEqual({ before: 4, after: 1 });
     expect(s.config.sources.map((c) => c.id)).toEqual(["feishu-jobs-示例机器人"]);
   });
 });

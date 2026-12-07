@@ -1,6 +1,6 @@
 import { dataOf, type Services } from "../registry.js";
 import { NotFound } from "./domain.js";
-import { sourceFor, siteKeyOf, coverKeys, covers } from "../data/index.js";
+import { sources, sourceFor, siteKeyOf, coverKeys, covers } from "../data/index.js";
 import { addSource, runSource, saveSources, reasonOf, SYNC_REASONS } from "../data/index.js";
 import { listFacts } from "./profile.js";
 import { terms } from "../recommenders/common.js";
@@ -125,7 +125,8 @@ export function caredCompanies(s: Services): string[] {
 
 /**
  * Startup housekeeping of auto-added subscriptions (the user's own are never touched): one per site, none for one part
- * of a site another subscription reads whole, and only for
+ * of a site another subscription reads whole, none whose link its reader no longer takes (智联's 招考 sites were
+ * subscribed as campus sites), and only for
  * companies still cared about — or that would be the moment their subscription went: a company 待展开 stops naming
  * because its site has been read is one whose subscription is doing its work, not one nobody cares about. What a
  * removed subscription alone had brought in is cleared by the tidy that follows (tidy.ts).
@@ -138,7 +139,8 @@ export function pruneAutoSources(s: Services): { before: number; after: number }
   const keep = s.config.sources.filter((c) => {
     const key = c.url ? siteKeyOf(c.url) : c.id;
     if (!c.auto || c.discover) { seen.add(key); return true; }
-    if (seen.has(key) || !cared.has(c.name ?? "") || (c.url && coverKeys(c.url).slice(1).some((k) => all.has(k)))) return false;
+    const takes = sources[c.source]?.detect;
+    if (seen.has(key) || !cared.has(c.name ?? "") || (c.url && (coverKeys(c.url).slice(1).some((k) => all.has(k)) || (takes && !takes(c.url))))) return false;
     seen.add(key); return true;
   });
   const before = s.config.sources.length;

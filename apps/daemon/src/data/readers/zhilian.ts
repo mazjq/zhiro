@@ -15,6 +15,7 @@ export function zhilianUrl(url: string): { host: string; job?: string } | null {
   let u: URL;
   try { u = new URL(url); } catch { return null; }
   if (!/(^|\.)zhaopin\.com$/.test(u.hostname) || u.hostname === "fe.zhaopin.com") return null;
+  if (/^\/zk(\/|$)/.test(u.pathname)) return null; // 招考 (公开招聘公告 and its own sign-up): another system, with no campus job list
   const job = JOB.exec(u.pathname)?.[1];
   // www.zhaopin.com without a job is the 社招 site; xiaoyuan/m/webapp need a job or company page to name the employer
   if (!job && /^(www\.|m\.)?zhaopin\.com$|^(xiaoyuan|m|webapp)\.zhaopin\.com$/.test(u.hostname) && !/\/company\/KA|\/\d{4}\//.test(u.pathname)) return null;
@@ -80,6 +81,9 @@ export async function rootIdsOf(url: string, ctx: SourceContext): Promise<string
       for (const m of all.matchAll(/nativeHref:"(\w+)"/g)) { const p = base + (m[1] === "index" ? "" : `${m[1]}/index.html`); if (!seen.has(p)) { seen.add(p); pages.push(p); } }
     }
     ids = idsIn(all);
+    // a site built with the campus id left empty lists no campus posts of its own: it introduces the company and sends
+    // people elsewhere to apply (a QR code, another system). Three such sites read 「官网改版」 for weeks.
+    if (!ids.length && /xiaozhaoId:""/.test(all)) throw new Error(`ELSEWHERE: 智联：这个站只有介绍页，没有接校招岗位列表 ${url}`);
     if (!ids.length) throw new Error(`SCHEMA_CHANGED: 智联：站点里没找到校招机构号 ${url}`);
   }
   const live: string[] = [];
