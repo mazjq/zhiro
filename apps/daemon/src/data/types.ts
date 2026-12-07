@@ -61,6 +61,11 @@ export interface SourceContext {
    * widened past an ended project). Kept on the subscription when the read succeeds (sync.ts).
    */
   learn?(patch: Partial<SourceConfig>): void;
+  /**
+   * The description the library already holds for a post of this reader, by the post's own id: a reader whose list
+   * carries no description asks the site for one post at a time, and need not ask again for a post it has (sync.ts).
+   */
+  have?(externalId: string): string | undefined;
 }
 
 /** One configured instance of a source (a row under `sources:` in jobos.yaml). */

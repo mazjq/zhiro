@@ -8,6 +8,7 @@ import { incomplete, type Listing, type Source, type SourceConfig, type SourceCo
  */
 type VendorJob = { title: string; url: string; company: string; location: string; description?: string; postedAt?: number };
 const MAX_PAGES = 100, PAGE = 50; // a safety stop, not a size; PAGE is the provider's own page size
+const DETAILS_A_READ = 120; // posts asked for one at a time in one read; the rest wait for the next (a day)
 const provider = async (): Promise<{ fetch(entry: any, ctx: any): Promise<VendorJob[]> }> => mokahr;
 
 // A tenant may serve the same site from its own domain (大疆: apply.careers.dji.com/campus-recruitment/dji/143359); the
@@ -64,6 +65,35 @@ async function ownHost(origin: string, t: { orgId: string; siteId: string; canon
   return [...seen.values()];
 }
 
+/** What a description says beyond the two lines the list always gives (类型, 部门). */
+const bodyOf = (d?: string) => (d ?? "").replace(/^(类型|部门): .*$/gm, "").trim();
+
+/**
+ * Some tenants' lists carry no description at all (博世中国, 远景, RoboSense, 航天五院总体部 … — 1,612 of 4,917 open
+ * Moka posts on one installation, 2026-12-07): the post's own page asks `website/job` for it. Asked once a post: what
+ * the library already holds is kept, and a read asks for at most DETAILS_A_READ.
+ * ponytail: a description edited on the site later is not seen (the list's updatedAt would tell; the vendored parser drops it).
+ */
+async function describe(jobs: VendorJob[], t: { orgId: string; siteId: string }, cfg: SourceConfig, ctx: SourceContext): Promise<void> {
+  let asked = 0, left = 0;
+  for (const j of jobs) {
+    if (bodyOf(j.description)) continue;
+    const id = decodeURIComponent(/#\/job\/([^/?#]+)/.exec(j.url)?.[1] ?? "");
+    const held = id ? ctx.have?.(id) : undefined;
+    if (held) { j.description = held; continue; }
+    if (!id || asked >= DETAILS_A_READ) { left++; continue; }
+    asked++;
+    const origin = new URL(j.url).origin, base = j.url.split("#")[0];
+    // one post that does not answer leaves that post without a description; the list is still the list
+    const r: any = await ctx.fetchJson(`${origin}/api/outer/ats-apply/website/job`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ siteId: Number(t.siteId), orgId: t.orgId, jobId: id, locale: "zh-CN" }) }).catch(() => null);
+    const body = r?.necromancer ? decryptMokaHrEnvelope(r) : r;
+    const full = body?.data?.id ? parseMokaHrJobs({ data: { jobs: [body.data] } }, cfg.name || t.orgId, base)[0]?.description : undefined;
+    if (bodyOf(full)) j.description = full;
+    await ctx.sleep(300);
+  }
+  if (asked || left) ctx.log(`moka ${cfg.name ?? t.orgId}: 列表里没有描述，逐个问了 ${asked} 个${left ? `，还有 ${left} 个下次再问` : ""}`);
+}
+
 export const moka: Source = {
   id: "moka",
   name: "Moka", input: "app.mokahr.com/campus-recruitment/<公司>/<站点>（公司自有域名上的同样路径也认）",
@@ -86,6 +116,7 @@ export const moka: Source = {
       return ownHost(own, tenant, cfg, ctx);
     });
     ctx.log(`moka ${cfg.name ?? cfg.url}: ${jobs.length} jobs`);
+    await describe(jobs, tenant, cfg, ctx);
     const out = jobs.map((j) => toListing(j, cfg));
     // the vendored provider stops at its page cap without saying so: a list exactly that long may go on (徐工矿机: 585, ten pages read 500)
     return jobs.length >= (cfg.maxPages ?? MAX_PAGES) * PAGE ? incomplete(out, `Moka 读满 ${jobs.length} 条，可能还有`) : out;
