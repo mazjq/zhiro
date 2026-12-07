@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { openDb } from "../db.js";
 import type { Services } from "../services.js";
 import { ingest, type Listing } from "../data/index.js";
-import { pruneAutoSources, caredCompanies } from "../service/official.js";
+import { pruneAutoSources, caredCompanies, officialLinks } from "../service/official.js";
+import { addSource } from "../data/index.js";
+import { dataOf } from "../registry.js";
 import { entryOf, expand, expandable } from "./expand.js";
 
 describe("待展开: where a company's real job list lives", () => {
@@ -51,5 +53,29 @@ describe("待展开 and the start-up tidying of subscriptions agree", () => {
     // again: every start) — and still removes the one for a company nothing points at
     expect(pruneAutoSources(s)).toEqual({ before: 3, after: 2 });
     expect(s.config.sources.map((c) => c.id)).toEqual(["moka-示例重工集团", "moka-示例动力集团"]);
+  });
+
+  it("a portal read whole is the subscription of a link to one of its projects: nothing is subscribed again", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jobos-expand-"));
+    mkdirSync(join(dir, "config"));
+    writeFileSync(join(dir, "config", "jobos.yaml"), "sources: []\n", "utf8");
+    const db = openDb(join(dir, "t.db"));
+    const portal = "https://shili.jobs.feishu.cn/campus/?keywords=&type=", ended = `${portal}&project=7597705140384434458`, next = `${portal}&project=7644414177830455588`;
+    // as a read leaves it: subscribed by the project's link, the project ended, the reader kept the portal
+    const sources: any[] = [
+      { id: "feishu-jobs-示例机器人", source: "feishu-jobs", name: "示例机器人", url: portal, widenedFrom: ended, auto: true, enabled: true },
+      { id: "feishu-jobs-示例机器人-2", source: "feishu-jobs", name: "示例机器人", url: portal, widenedFrom: next, auto: true, enabled: true },
+      { id: "feishu-jobs-示例机器人-3", source: "feishu-jobs", name: "示例机器人", url: next, auto: true, enabled: true },
+    ];
+    const s: Services = createServices({ db: db, config: testConfig(dir, { sources }) });
+    const row = (o: Partial<Listing>): Listing => ({ externalId: "r1", url: ended, title: "控制算法工程师", company: "示例机器人", locations: ["深圳"], publisher: "汇总表", grade: "聚合", isOriginal: false, confidence: 1, cohort: "2027届", batch: "秋招", ...o });
+    ingest(s.domain, dir, "feishu-base", "feishu-base-sheet", [row({})]);
+    const id = (db.prepare("select id from company where name = '示例机器人'").get() as { id: string }).id;
+    db.prepare("insert into recommendation(id, company_id, mode, tag, created_at) values ('m1', ?, 'manual', '重点', ?)").run(id, new Date().toISOString());
+    expect(officialLinks(s, id).map((l) => l.configured)).toEqual([true]);
+    expect(addSource(dataOf(s), { url: next, name: "示例机器人", auto: true }).id).toBe("feishu-jobs-示例机器人");
+    // what the loop left behind goes at the next start: the copies, and the one still narrowed to a project
+    expect(pruneAutoSources(s)).toEqual({ before: 3, after: 1 });
+    expect(s.config.sources.map((c) => c.id)).toEqual(["feishu-jobs-示例机器人"]);
   });
 });

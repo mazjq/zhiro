@@ -123,6 +123,8 @@ export interface Source {
   detect?(url: string): boolean;
   /** One site = one subscription: two URLs with the same key are the same career site (a job page vs the list page). */
   siteKey?(url: string): string;
+  /** A link that names one part of a site: the key of the whole of it, whose subscription reads this part too (飞书招聘: the portal, for a link narrowed to one 招聘项目). */
+  wholeKey?(url: string): string | undefined;
   fetch?(config: SourceConfig, ctx: SourceContext): Promise<Listing[]>;
   /** what the library already knows that saves a request or gets past a blocked page (智联: a job's company number → its campus id) */
   hint?(config: SourceConfig, db: Db): Partial<SourceConfig> | null;

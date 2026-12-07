@@ -30,6 +30,14 @@ export function siteKeyOf(url: string): string {
   return src ? `${src.id}:${src.siteKey?.(url) ?? url}` : url;
 }
 
+/** The keys of the sites whose subscription reads what `url` points at: the site itself, then the whole of it where the link names one part. */
+export function coverKeys(url: string): string[] {
+  const src = sourceFor(url), whole = src?.wholeKey?.(url);
+  return whole ? [siteKeyOf(url), `${src!.id}:${whole}`] : [siteKeyOf(url)];
+}
+/** Whether a subscription to `have` already reads what `url` points at. */
+export const covers = (have: string, url: string): boolean => coverKeys(url).includes(siteKeyOf(have));
+
 /** Readers whose rows are a transcription (a 汇总表). "sheet" is a source kind older rows may still carry. */
 export const aggregateIds = (): string[] => [...Object.values(sources).filter((s) => s.aggregate).map((s) => s.id), "sheet"];
 export const isAggregate = (sourceId: string): boolean => aggregateIds().includes(sourceId);

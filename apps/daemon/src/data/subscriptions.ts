@@ -1,5 +1,5 @@
 import { updateConfig } from "../config.js";
-import { sourceFor, siteKeyOf } from "./readers/index.js";
+import { sourceFor, covers } from "./readers/index.js";
 import type { DataContext, SourceConfig } from "./types.js";
 import type { Columns } from "./sheet.js";
 
@@ -22,13 +22,12 @@ export function saveSources(ctx: DataContext, list: SourceConfig[]): void {
   ctx.onSourcesChanged?.();
 }
 
-/** Subscribe to the site a URL points at. One subscription per site: a second link into the same site returns the existing one (was 155 duplicates). */
+/** Subscribe to the site a URL points at. One subscription per site: a second link into the same site, or into one part of a site read whole, returns the existing one (was 155 duplicates). */
 export function addSource(ctx: DataContext, p: { url: string; name: string; cohort?: string; batch?: string; everyHours?: number; auto?: boolean; columns?: Columns }): { id: string; source: string } {
   p = { ...p, url: p.url.trim() };
   const src = sourceFor(p.url);
   if (!src) throw Object.assign(new Error(`UNSUPPORTED_URL: no pull source detects ${p.url}`), { code: "UNSUPPORTED_URL" });
-  const key = siteKeyOf(p.url);
-  const same = ctx.sources.find((c) => c.url && siteKeyOf(c.url) === key);
+  const same = ctx.sources.find((c) => c.url && covers(c.url, p.url));
   if (same) return { id: same.id, source: same.source };
   const base = `${src.id}-${p.name.replace(/[^\w一-鿿]+/g, "").slice(0, 20) || "src"}`;
   let id = base;
