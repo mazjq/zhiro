@@ -1,12 +1,9 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { existsSync, readFileSync } from "node:fs";
 import { extname } from "node:path";
 import type { Db } from "../db.js";
 import { NotFound } from "./domain.js";
 import { readZipEntry, docxText } from "./documents.js";
-
-const run = promisify(execFile);
+import { openPdf } from "./pdf.js";
 
 /**
  * What an HR person could see in the file besides the page itself: document properties (标题 / 作者 / 主题 / 关键词 /
@@ -18,11 +15,6 @@ export interface Trace { where: string; found: string; advice: string }
 const AI = /codex|chat\s*gpt|\bgpt[-\s]?\d|claude|openai|gemini|copilot|kimi|豆包|文心|通义|deepseek|智谱|ai\s*生成|人工智能生成/i;
 const DRAFT = /\bv\d+(\.\d+)*\b|版本|模板|通用|定向|草稿|副本|修改|final|draft|copy|test/i;
 const GENERATOR = /python|reportlab|docx4j|pandoc|wkhtmltopdf|puppeteer|playwright|headless|weasyprint|typst|skia/i;
-
-async function pdfProps(file: string): Promise<Record<string, string>> {
-  const { stdout } = await run("pdfinfo", ["-enc", "UTF-8", "-custom", file]).catch(() => ({ stdout: "" }));
-  return Object.fromEntries(stdout.split(/\r?\n/).map((l) => l.match(/^([A-Za-z]+):\s*(.*)$/)).filter(Boolean).map((m) => [m![1], m![2].trim()]));
-}
 
 function docxProps(buf: Buffer): Record<string, string> {
   const xml = (readZipEntry(buf, "docProps/core.xml")?.toString("utf8") ?? "") + (readZipEntry(buf, "docProps/app.xml")?.toString("utf8") ?? "");
@@ -38,7 +30,9 @@ export async function checkResume(db: Db, id: string): Promise<{ items: Trace[] 
   if (!r.file_path || !existsSync(r.file_path)) return { items: [] };
   const docx = extname(r.file_path).toLowerCase() === ".docx";
   const buf = docx ? readFileSync(r.file_path) : null;
-  const props = docx ? docxProps(buf!) : await pdfProps(r.file_path);
+  // a PDF that cannot be opened is an error to the person, not a resume with nothing to remark on
+  const pdf = docx ? null : await openPdf(readFileSync(r.file_path));
+  const props = docx ? docxProps(buf!) : await pdf!.props();
   const owner = (db.prepare("select data_json from fact where kind = 'basic'").all() as { data_json: string }[]).map((x) => JSON.parse(x.data_json)).find((d) => d.field === "姓名")?.value ?? "";
 
   const items: Trace[] = [];
@@ -52,7 +46,7 @@ export async function checkResume(db: Db, id: string): Promise<{ items: Trace[] 
     else if (["Creator", "Producer"].includes(key) && GENERATOR.test(v)) prop(key, "看得出是程序生成的，用 WPS / Word 另存一次 PDF 可以换掉");
   }
 
-  const text = docx ? docxText(buf!) : (await run("pdftotext", ["-layout", "-enc", "UTF-8", r.file_path, "-"], { maxBuffer: 16 * 1024 * 1024 }).catch(() => ({ stdout: "" }))).stdout;
+  const text = docx ? docxText(buf!) : await pdf!.text();
   const line = (re: RegExp) => text.split(/\r?\n/).find((l) => re.test(l))?.trim().slice(0, 60) ?? "";
   if (AI.test(text)) items.push({ where: "正文", found: line(AI), advice: "正文里出现了 AI 工具名，确认是否有意写上" });
   const md = /\*\*[^*\n]+\*\*|^#{1,4}\s|```|^\s*[-*]\s\[[ x]\]/m;
