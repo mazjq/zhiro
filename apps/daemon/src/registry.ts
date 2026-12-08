@@ -379,13 +379,14 @@ const handlers: { [N in ToolName]: Handler<N> } = {
   },
   "brief.make": (_i, a, s) => { humanOnly(a); const b = runBrief(s.domain.db); s.domain.db.prepare("update brief_run set seen_at = ? where id = ?").run(new Date().toISOString(), b.id); return { id: b.id }; },
   "shortlist.current": (_i, _a, s) => ({ shortlist: latestShortlist(s.domain.db) }),
-  "shortlist.decide": (i, a, s) => {
-    humanOnly(a);
+  // the person answers a card where they are — in the window, or in a chat with their assistant, which then records it
+  // (six weeks of lists, 73 cards, went unanswered while only the window could: the person was not using the window)
+  "shortlist.decide": (i, _a, s) => {
     const shortlist = decideCard(s, i);
     if (i.decision === "fill") void fillPlan(s, i.runId, i.key).catch(() => {}); // written behind the answer; the card shows it when done
     return { shortlist };
   },
-  "shortlist.restore": (i, a, s) => { humanOnly(a); return { shortlist: restoreCard(s, i) }; },
+  "shortlist.restore": (i, _a, s) => ({ shortlist: restoreCard(s, i) }),
   "shortlist.make": (_i, a, s) => { humanOnly(a); const l = runShortlist(s); s.onDataChanged?.(); void deepenShortlist(s, l.id).catch(() => 0); return { id: l.id, cards: l.cards.length }; },
   "usage.summary": (_i, _a, s) => usageSummary(s.domain.db),
   "profile.import": (i, _a, s) => {
@@ -661,7 +662,7 @@ function executeDirect<N extends ToolName>(name: N, input: ToolInput<N>, actor: 
  *  - agent + write/effect tool → proposal (returned as { proposal }) instead of execution
  *  - audit row for every call
  */
-export const HUMAN_ONLY = new Set(["notice.account", "feed.pull", "brief.at", "brief.make", "shortlist.decide", "shortlist.restore", "shortlist.make", "notify.setup", "notice.ack", "proposal.dismiss", "proposal.renew", "agent.model", "gap.confirm", "model.login", "model.answer", "model.cancel", "model.provider", "model.select", "model.refresh", "inbox.connect", "inbox.disconnect", "history.undo", "agent.mode", "agent.backend", "agent.harnessConfirm", "agent.background", "data.export", "data.move"]);
+export const HUMAN_ONLY = new Set(["notice.account", "feed.pull", "brief.at", "brief.make", "shortlist.make", "notify.setup", "notice.ack", "proposal.dismiss", "proposal.renew", "agent.model", "gap.confirm", "model.login", "model.answer", "model.cancel", "model.provider", "model.select", "model.refresh", "inbox.connect", "inbox.disconnect", "history.undo", "agent.mode", "agent.backend", "agent.harnessConfirm", "agent.background", "data.export", "data.move"]);
 
 /** What an actor may call at all: agents never see the human-only tools or proposal.decide (they would only be refused) — except the person's own harness, when confirmation happens there (ADR-047). */
 export const callableBy = (actor: Actor, s?: Services) => {
