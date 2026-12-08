@@ -147,7 +147,7 @@ Connect Feishu (Lark) and these come straight to your phone:
 - interview invitations, assessments, offers and rejections that arrive in your mailbox
 
 A message counts as delivered once you have opened it. If a test or interview reminder stays unopened, Zhiro sends it
-again as a Feishu urgent message, and then as a text message.
+again as a Feishu urgent message.
 
 Connecting Feishu takes about ten minutes, once: [follow these steps](docs/feishu.md) (in Chinese).
 
