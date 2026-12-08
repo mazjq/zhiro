@@ -39,7 +39,7 @@ export const TOPIC_SCHEMA = {
     key_points: {
       type: "array", maxItems: 40,
       description: "报告的主要结论，一条一句话。refs 写这条结论依据的数据编号（数据工具返回里的 ref）；依据是网页或你自己的判断的，refs 留空",
-      items: { type: "object", additionalProperties: false, required: ["text", "refs"], properties: { text: { type: "string", description: "一句话，带上数字和它的财年 / 单位" }, refs: { type: "array", items: { type: "string" }, description: "如 F:A股:688836、R:AP2026…、L:17-2141、B:BK1184" } } },
+      items: { type: "object", additionalProperties: false, required: ["text", "refs"], properties: { text: { type: "string", description: "一句话，带上数字和它的财年 / 单位" }, refs: { type: "array", items: { type: "string" }, description: "如 F:A股:688836、R:AP2026…、B:BK1184" } } },
     },
     sources: {
       type: "array", maxItems: 60,
@@ -77,9 +77,9 @@ export function buildTopicPrompt(s: Services, topic: string, region: string, que
   // an agent of the person's own calls the daemon's tools (dotted names, and the run's id so the data is kept with it);
   // the background worker sees the same tools in its list under its own prefix, already tied to this run
   const call = given.runId
-    ? `工具名：company.financials、industry.companies、industry.reports、labor.us。**每次调用都带上 runId: "${given.runId}"**——这样取到的数据才记在这份调研名下，你的要点才能引用它。`
+    ? `工具名：company.financials、industry.companies、industry.reports。**每次调用都带上 runId: "${given.runId}"**——这样取到的数据才记在这份调研名下，你的要点才能引用它。`
     // the worker runs under a hard cap on turns and spend, and a run that hits it hands back nothing at all
-    : "它们在你的工具列表里，名字是 company_financials、industry_companies、industry_reports、labor_us（前面带 mcp__jobosdata__）。\n你这次的额度有上限，用完还没交报告就等于白做：取数和联网合起来控制在 30 次调用左右，到那时就动笔，把已经查到的写清楚、没查到的写「未查到」。";
+    : "它们在你的工具列表里，名字是 company_financials、industry_companies、industry_reports（前面带 mcp__jobosdata__）。\n你这次的额度有上限，用完还没交报告就等于白做：取数和联网合起来控制在 30 次调用左右，到那时就动笔，把已经查到的写清楚、没查到的写「未查到」。";
   return `你是就业方向调研员。调研主题：**${topic}**${region ? `（地区：${region}）` : ""}。今天：${now().slice(0, 10)}。
 要回答的问题：${question || "这个行业 / 方向现在的状况和未来两三年的走向；在招什么样的人、薪资水平；有哪些公司值得去看、它们各自经营得怎么样；对下面这个人，哪些岗位类型合适，哪些不合适，为什么。"}
 
@@ -90,9 +90,8 @@ ${me || "（画像还是空的：按一般应届硕博来写，并在报告开�
 - 查一家上市公司的经营数据（company financials）：给公司名或股票代码，返回上市地、行业、员工数、近三个财年和最近一期的营收 / 净利润 / 同比 / 毛利率 / 研发费用。A 股、港股、美股、新三板都能查，公司不必有名气。查不到不等于没上市——换简称或代码再试。
 - 查一个主题或行业在股市里有哪些上市公司（industry companies）：按市值排的成分股和各自的主营行业。
 - 查券商最近的行业研报（industry reports）：标题、机构、日期、评级、原文链接。
-- 查美国某个职业的就业人数和年薪（labor us）：美国劳工统计局的官方统计，按 SOC 职业代码。
 ${call}
-每个返回里都有 ref（如 F:A股:688836、R:AP2026…、B:BK1184、L:17-2141），引用这条数据时用它。
+每个返回里都有 ref（如 F:A股:688836、R:AP2026…、B:BK1184），引用这条数据时用它。
 其余的——研报正文、招聘平台报告、新闻、未上市公司的融资与估值、中国的就业与工资统计——用你的联网能力查，下面有一份信源清单。
 
 ## 已经替你取好的（起步用；想查别的公司、别的板块、别的关键词，直接用工具）

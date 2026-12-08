@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { pickSecurity, pickBoard, laborRows, numbersIn, checkPoints, refIndex, type DataEntry } from "./research-data.js";
+import { pickSecurity, pickBoard, numbersIn, checkPoints, refIndex, type DataEntry } from "./research-data.js";
 
 /** The research data tools' own judgements — which company a name means, which board, what a sentence's figures are — on answers as the sources give them. */
 const hit = (code: string, shortName: string, securityTypeName: string, market: number) => ({ code, shortName, securityTypeName, market });
@@ -31,21 +31,9 @@ describe("which board a theme is", () => {
   });
 });
 
-describe("US occupation statistics", () => {
-  it("one row per code with the name BLS gives it; a code with no data says so", () => {
-    const s = (id: string, value: string) => ({ seriesID: id, data: [{ year: "2025", period: "A01", value }] });
-    const rows = laborRows(["172141", "999999"], [s("OEUN000000000000017214101", "296810"), s("OEUN000000000000017214104", "113610"), s("OEUN000000000000017214113", "104110")], new Map([["172141", "Mechanical Engineers"]]));
-    expect(rows).toEqual([
-      { soc: "17-2141", ref: "L:17-2141", title: "Mechanical Engineers", status: "ok", year: "2025", employment: 296810, meanAnnualWage: 113610, medianAnnualWage: 104110 },
-      { soc: "99-9999", ref: "", title: "", status: "no_data", year: "", employment: null, meanAnnualWage: null, medianAnnualWage: null },
-    ]);
-  });
-});
-
 describe("a report's 要点 against what its run was given", () => {
   const entries: DataEntry[] = [
     { at: "2026-10-13T00:00:00Z", tool: "company.financials", input: { name: "宇树科技" }, ok: true, output: { ref: "F:A股:688836", query: "宇树科技", security: { market: "A股", code: "688836", name: "宇树科技-W" }, basic: { employees: 516 }, annual: [{ period: "2025年报", revenue: 1699269304.88, netProfit: 280000000, revenueYoy: 332.6, rdExpense: 140000000, currency: "人民币" }], latest: null } },
-    { at: "2026-10-13T00:00:00Z", tool: "labor.us", input: { soc: ["17-2141"] }, ok: true, output: { items: [{ soc: "17-2141", ref: "L:17-2141", title: "Mechanical Engineers", year: "2025", employment: 296810, meanAnnualWage: 113610, medianAnnualWage: 104110 }] } },
     { at: "2026-10-13T00:00:00Z", tool: "industry.companies", input: { query: "人形机器人" }, ok: true, output: { ref: "B:BK1184", query: "人形机器人", board: { name: "人形机器人" }, total: 304, items: [{ code: "688836", name: "宇树科技-W", marketCapYi: 1766, industry: "自动化设备" }] } },
     { at: "2026-10-13T00:00:00Z", tool: "industry.reports", input: { query: "x" }, ok: false, error: "HTTP 500" },
   ];
@@ -55,17 +43,15 @@ describe("a report's 要点 against what its run was given", () => {
     expect(numbersIn("年薪中位数 104,110 美元，约 10.4 万").map((n) => n.value)).toEqual([104110, 104000]);
   });
   it("matched when every figure is in the data cited, to the rounding shown; unmatched names the figure that is not", () => {
-    const [a, b, c, d, e, f] = checkPoints([
+    const [a, b, d, e, f] = checkPoints([
       { text: "宇树科技 2025 年营收 17.0 亿元，同比增长 332.6%，研发 1.4 亿元", refs: ["F:A股:688836"] },
       { text: "宇树科技 2025 年营收 25 亿元", refs: ["F:A股:688836"] },
-      { text: "美国机械工程师年薪中位数 104,110 美元，就业约 29.7 万人", refs: ["L:17-2141"] },
       { text: "板块共 304 家，宇树市值 1766 亿", refs: ["B:BK1184"] },
       { text: "行业处在量产前夜", refs: [] },
       { text: "某公司营收 9 亿", refs: ["F:A股:000001"] },
     ], index);
     expect(a).toMatchObject({ status: "matched", unmatched: [], refs: [{ ref: "F:A股:688836", kind: "财报", label: "宇树科技-W（A股 688836）" }] });
     expect(b).toMatchObject({ status: "unmatched", unmatched: ["25 亿"] });
-    expect(c).toMatchObject({ status: "matched" });
     expect(d).toMatchObject({ status: "matched" }); // 304 is a bare count and is not looked up; 1766 亿 is in the data as 1766
     expect(e).toMatchObject({ status: "none", refs: [] });
     expect(f).toMatchObject({ status: "unknown", unknownRefs: ["F:A股:000001"] });

@@ -274,7 +274,7 @@ export default function Research() {
           )}
           {report.status === "done" && (
             <details className="mt-2">
-              <summary className="text-sm text-accent cursor-pointer">这次取了哪些数据 · {report.data?.items?.length ? ["研报", "财报", "板块", "美国劳工统计"].map((k) => [k, report.data.items.filter((d: any) => d.kind === k).length] as const).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join("，") : "没有"}{report.data?.failed?.length ? `，${report.data.failed.length} 次没取成` : ""}</summary>
+              <summary className="text-sm text-accent cursor-pointer">这次取了哪些数据 · {report.data?.items?.length ? ["研报", "财报", "板块"].map((k) => [k, report.data.items.filter((d: any) => d.kind === k).length] as const).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join("，") : "没有"}{report.data?.failed?.length ? `，${report.data.failed.length} 次没取成` : ""}</summary>
               <div className="text-xs text-ink-2 mt-2 space-y-0.5">
                 {(report.data?.items ?? []).map((d: any) => <div key={d.ref}><Chip>{d.kind}</Chip> {d.label}<span className="text-ink-3 font-mono"> · {d.ref} · {d.at.slice(0, 10)}</span></div>)}
                 {(report.data?.failed ?? []).map((f: string, i: number) => <div key={i} className="text-amber">没取成：{f}</div>)}

@@ -43,7 +43,6 @@ export const channels = (): Channel[] => [
   { id: "industry:reports", name: "券商行业研报（东财研报中心）：标题、机构、日期、评级、原文", produces: "行业", trigger: "按需", cost: "免费", input: "行业名或主题词", covers: "A 股行业分类与热门主题；观点，不是事实", tools: ["industry.reports"] },
   { id: "industry:companies", name: "主题 / 行业在股市里的上市公司（东财板块成分股）：市值、主营行业", produces: "行业", trigger: "按需", cost: "免费", input: "主题词或行业名", covers: "A 股；候选名单，不是行业样本", tools: ["industry.companies"] },
   { id: "company:financials", name: "按公司名或代码查上市公司经营数据：员工数、近三年营收 / 净利 / 研发", produces: "企业情况", trigger: "按需", cost: "免费", input: "公司名或股票代码（不必在岗位库里）", covers: "A股、港股、美股、新三板", tools: ["company.financials"] },
-  { id: "labor:us", name: "美国分职业就业人数与年薪（劳工统计局 BLS · OEWS）", produces: "行业", trigger: "按需", cost: "免费", input: "SOC 职业代码", covers: "美国，全国合计，年度；每天约 25 次", tools: ["labor.us"] },
   { id: "sme:url", name: "名单链接解析", produces: "专精特新名录", trigger: "按需", cost: "免费", input: "公示网页 / PDF / xlsx / docx / 飞书表", tools: ["intel.smeFromUrl"] },
   { id: "sme:research", name: "联网找名单", produces: "专精特新名录", trigger: "按需", cost: "联网调研", input: "省或市", tools: ["intel.smeResearch"] },
   { id: "sme:csv", name: "名单 CSV 导入", produces: "专精特新名录", trigger: "按需", cost: "免费", input: "vault/research/sme-list.csv", tools: ["intel.smeImport"] },
