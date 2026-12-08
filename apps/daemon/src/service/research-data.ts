@@ -133,44 +133,11 @@ export async function industryCompanies(p: { query: string; limit?: number }) {
   return { ...base, ref: `B:${board.code}`, board, otherBoards: others, total: Number(x?.data?.total ?? rows.length), items: rows.map((r) => ({ code: String(r.f12), name: String(r.f14), marketCapYi: num(r.f20) == null ? null : Math.round(Number(r.f20) / 1e7) / 10, industry: String(r.f100 ?? "") })) };
 }
 
-// ---------- US employment and pay by occupation ----------
-let occupations: Promise<Map<string, string>> | undefined;
-/** BLS's own list of occupation codes and names, read once: a code that is wrong is seen to be wrong by its name. */
-const occupationNames = () => (occupations ??= fetch("https://download.bls.gov/pub/time.series/oe/oe.occupation", { headers: { "user-agent": UA }, signal: AbortSignal.timeout(30_000) })
-  .then((r) => (r.ok ? r.text() : "")).then((t) => new Map(t.split(/\r?\n/).map((l) => l.split("\t")).filter((c) => /^\d{6}$/.test(c[0] ?? "")).map((c) => [c[0], (c[1] ?? "").trim()] as [string, string])))
-  .catch(() => new Map<string, string>()));
-/** BLS series answers → one row per occupation. Exported for tests. */
-export function laborRows(socs: string[], series: any[], names: Map<string, string>) {
-  const latest = (id: string) => { const d = (series.find((s) => s?.seriesID === id)?.data ?? [])[0]; return d ? { year: String(d.year), value: num(String(d.value).replace(/,/g, "")) } : null; };
-  return socs.map((soc) => {
-    const six = soc.replace(/\D/g, ""), e = latest(`OEUN0000000000000${six}01`), mean = latest(`OEUN0000000000000${six}04`), median = latest(`OEUN0000000000000${six}13`);
-    const found = !!(e || mean || median);
-    return { soc: `${six.slice(0, 2)}-${six.slice(2)}`, ref: found ? `L:${six.slice(0, 2)}-${six.slice(2)}` : "", title: names.get(six) ?? "", status: (found ? "ok" : "no_data") as "ok" | "no_data", year: e?.year ?? median?.year ?? mean?.year ?? "", employment: e?.value ?? null, meanAnnualWage: mean?.value ?? null, medianAnnualWage: median?.value ?? null };
-  });
-}
-/**
- * 美国劳工统计局 OEWS (official, yearly): how many people work in an occupation across the US and what they are paid.
- * By SOC code — 17-2141 机械工程师, 17-2071 电气工程师, 15-1252 软件开发, 17-2199 其他工程师 … The name BLS gives each
- * code comes back with it. Without a key the BLS interface answers about 25 requests a day from one address.
- */
-export async function laborUs(p: { soc: string[] }) {
-  const socs = [...new Set((p.soc ?? []).map((s) => String(s).replace(/\D/g, "")).filter((s) => s.length === 6))].slice(0, 8);
-  if (!socs.length) throw Object.assign(new Error("MISSING_FIELD: 要给 SOC 职业代码，如 17-2141"), { code: "MISSING_FIELD" });
-  const year = new Date().getFullYear();
-  const [x, names] = await Promise.all([
-    get("https://api.bls.gov/publicAPI/v2/timeseries/data/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ seriesid: socs.flatMap((s) => ["01", "04", "13"].map((d) => `OEUN0000000000000${s}${d}`)), startyear: String(year - 2), endyear: String(year) }) }),
-    occupationNames(),
-  ]);
-  if (x?.status !== "REQUEST_SUCCEEDED") throw Object.assign(new Error(`SOURCE_FAILED: 美国劳工统计局没有答复：${String((x?.message ?? []).join("；")).slice(0, 200) || x?.status}（没有密钥时每天约 25 次请求）`), { code: "SOURCE_FAILED" });
-  return { fetchedAt: now(), source: "美国劳工统计局 BLS · OEWS（全国、各行业合计，年度）", note: "employment 是就业人数；工资是年薪，美元。title 是 BLS 对这个代码的叫法——和你要查的职业不一样就是代码给错了。status=no_data 表示没有这个代码的数据。", items: laborRows(socs, x?.Results?.series ?? [], names) };
-}
-
 // ---------- the tools, and a run's record of what it was given ----------
 export const DATA_TOOLS = {
   "industry.reports": async (i: any) => { const r = await industryReports(i); return { ...r, items: r.items.map((it) => ({ ...it, ref: `R:${/infocode=([^&]+)/.exec(it.url)?.[1] ?? ""}` })) }; },
   "industry.companies": industryCompanies,
   "company.financials": companyFinancials,
-  "labor.us": laborUs,
 } as const;
 export type DataTool = keyof typeof DATA_TOOLS;
 export const isDataTool = (name: string): name is DataTool => name in DATA_TOOLS;
@@ -192,16 +159,15 @@ export function readData(file: string): DataEntry[] {
   return readFileSync(file, "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l) as DataEntry]; } catch { return []; } });
 }
 
-/** Everything a run was given, by the ref it is cited by: a report, a company's filings, a board, an occupation. */
-export function refIndex(entries: DataEntry[]): Map<string, { kind: "研报" | "财报" | "板块" | "美国劳工统计"; label: string; at: string; data: any }> {
-  const out = new Map<string, { kind: "研报" | "财报" | "板块" | "美国劳工统计"; label: string; at: string; data: any }>();
+/** Everything a run was given, by the ref it is cited by: a report, a company's filings, a board. */
+export function refIndex(entries: DataEntry[]): Map<string, { kind: "研报" | "财报" | "板块"; label: string; at: string; data: any }> {
+  const out = new Map<string, { kind: "研报" | "财报" | "板块"; label: string; at: string; data: any }>();
   for (const e of entries) {
     if (!e.ok || !e.output) continue;
     const o = e.output;
     if (e.tool === "industry.reports") for (const it of o.items ?? []) if (it.ref) out.set(it.ref, { kind: "研报", label: `${it.org} ${it.date}《${it.title}》`, at: e.at, data: it });
     if (e.tool === "company.financials" && o.ref) out.set(o.ref, { kind: "财报", label: `${o.security?.name ?? o.query}（${o.security?.market ?? ""} ${o.security?.code ?? ""}）`, at: e.at, data: { basic: o.basic, annual: o.annual, latest: o.latest } });
     if (e.tool === "industry.companies" && o.ref) out.set(o.ref, { kind: "板块", label: `${o.board?.name ?? o.query} 板块（${o.total} 家）`, at: e.at, data: { total: o.total, items: o.items } });
-    if (e.tool === "labor.us") for (const it of o.items ?? []) if (it.ref) out.set(it.ref, { kind: "美国劳工统计", label: `${it.title || it.soc}（${it.year}）`, at: e.at, data: it });
   }
   return out;
 }

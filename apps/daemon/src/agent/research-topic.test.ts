@@ -95,7 +95,7 @@ describe("主题调研，由用户自己的 agent 来查（外部 agent 代答�
     // what Zhiro fetched before anyone started is in the brief, with the refs to cite it by; and the tools, to be called with this run's id
     expect(job.user).toContain("[R:AP1] 某证券 2026-10-01 买入《人形机器人周报：量产在即》");
     expect(job.user).toContain("[B:BK1184] 东方财富「人形机器人」概念板块，共 304 家");
-    expect(job.user).toContain(`company.financials、industry.companies、industry.reports、labor.us。**每次调用都带上 runId: "${started.runId}"**`);
+    expect(job.user).toContain(`company.financials、industry.companies、industry.reports。**每次调用都带上 runId: "${started.runId}"**`);
     // the agent looks a company up as part of this run: kept with the run. A run id that is not a research under way is refused
     expect(await callTool("company.financials", { name: "优必选", runId: started.runId }, AGENT, s)).toMatchObject({ status: "listed", ref: "F:港股:09880", security: { market: "港股", code: "09880" }, annual: [{ period: "2025年报", revenue: 2001000000, currency: "HKD" }] });
     await expect(callTool("company.financials", { name: "优必选", runId: "01NOTARUN0000000000000000" }, AGENT, s)).rejects.toMatchObject({ code: "BAD_RUN" });
@@ -181,7 +181,7 @@ describe("主题调研，由后台的联网 worker 来查", () => {
     const p = buildTopicPrompt(s, "人形机器人", "美国", "");
     expect(p).toContain("方向：运动控制");
     expect(p).toContain("地区：美国");
-    expect(p).toContain("company_financials、industry_companies、industry_reports、labor_us（前面带 mcp__jobosdata__）");
+    expect(p).toContain("company_financials、industry_companies、industry_reports（前面带 mcp__jobosdata__）");
     expect(p).not.toContain("runId"); // the worker's tools are tied to its run already
     expect(p).toContain("key_points");
     expect(buildTopicPrompt(s, "人形机器人", "", "", { runId: "RUN1" })).toContain('runId: "RUN1"');

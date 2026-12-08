@@ -352,7 +352,6 @@ const handlers: { [N in ToolName]: Handler<N> } = {
   "industry.companies": (i, _a, s) => dataTool("industry.companies", i, s),
   "company.financials": (i, _a, s) => dataTool("company.financials", i, s),
   "employer.compare": (i, _a, s) => employerCompare(s.domain.db, i),
-  "labor.us": (i, _a, s) => dataTool("labor.us", i, s),
   "research.report": (i, _a, s) => { const r = getTopic(s, i.runId); if (!r) throw new ToolError("NOT_FOUND", `没有这份主题调研：${i.runId}`); return r; },
   "research.get": (i, _a, s) => { const r = getResearch(s, i.runId); if (!r) throw new ToolError("NOT_FOUND", `run ${i.runId}`); return r; },
   "research.list": (i, _a, s) => ({ items: listResearch(s, i.companyName) }),
