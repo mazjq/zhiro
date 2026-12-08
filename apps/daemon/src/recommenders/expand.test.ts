@@ -102,9 +102,9 @@ describe("待展开 and the start-up tidying of subscriptions agree", () => {
     ];
     const s: Services = createServices({ db: db, config: testConfig(dir, { sources }) });
     const row = (o: Partial<Listing>): Listing => ({ externalId: "100003", url: post("100003"), title: "控制算法工程师", company: "示例电气集团", locations: ["成都"], publisher: "iguopin", grade: "官方", isOriginal: true, confidence: 1, cohort: "2027届", batch: "校招", ...o });
-    // full reads, as the daily pull does them: the first subscription lists the company's posts, among them one nobody
-    // subscribed by its own link
-    ingest(s.domain, dir, "iguopin", "iguopin-示例电气集团", [row({})], { closeUnseen: true });
+    // full reads, as the daily pull does them: the second subscription is the one that has read, and its list holds a
+    // post nobody subscribed by its own link
+    ingest(s.domain, dir, "iguopin", "iguopin-示例电气集团-2", [row({})], { closeUnseen: true });
     ingest(s.domain, dir, "iguopin", "iguopin-示例重工集团", [row({ externalId: "200001", url: post("200001"), company: "示例重工集团" })], { closeUnseen: true });
     ingest(s.domain, dir, "iguopin", "iguopin-示例船舶集团", [row({ externalId: "400001", url: post("400001"), company: "示例船舶集团" })], { closeUnseen: true });
     ingest(s.domain, dir, "iguopin", "iguopin-示例海工集团-2", [row({ externalId: "500002", url: post("500002"), company: "示例海工集团" })], { closeUnseen: true });
@@ -115,7 +115,7 @@ describe("待展开 and the start-up tidying of subscriptions agree", () => {
 
     // the post is on the list of a subscription that reads its company: nothing to subscribe
     expect(officialLinks(s, idOf("示例电气集团")).map((l) => l.configured)).toEqual([true]);
-    expect(addSource(dataOf(s), { url: post("100003"), name: "示例电气集团", auto: true }).id).toBe("iguopin-示例电气集团");
+    expect(addSource(dataOf(s), { url: post("100003"), name: "示例电气集团", auto: true }).id).toBe("iguopin-示例电气集团-2");
     // the company's own page under a number a post's subscription has learned: that subscription, whatever name it is asked under
     expect(addSource(dataOf(s), { url: company("900002"), name: "别的叫法", auto: true }).id).toBe("iguopin-示例重工集团");
     // a post only the keyword search lists: its company is not read yet, so its page is subscribed
@@ -123,8 +123,9 @@ describe("待展开 and the start-up tidying of subscriptions agree", () => {
     expect(addSource(dataOf(s), { url: post("600001"), name: "示例航天集团", auto: true }).id).toBe("iguopin-示例航天集团");
     s.config.sources.pop();
 
-    // at the next start one is left per company number; what is not known to be the same company is left alone
+    // at the next start one is left per company number, the one that read last; what is not known to be the same
+    // company is left alone
     expect(pruneAutoSources(s)).toEqual({ before: 10, after: 8 });
-    expect(s.config.sources.map((c) => c.id)).toEqual(["iguopin-示例电气集团", "iguopin-示例电气集团-4", "iguopin-示例重工集团", "iguopin-示例电气专场", "iguopin-示例船舶集团", "iguopin-示例船舶集团-2", "iguopin-示例海工集团", "iguopin-示例海工集团-2"]);
+    expect(s.config.sources.map((c) => c.id)).toEqual(["iguopin-示例电气集团-2", "iguopin-示例电气集团-4", "iguopin-示例重工集团", "iguopin-示例电气专场", "iguopin-示例船舶集团", "iguopin-示例船舶集团-2", "iguopin-示例海工集团", "iguopin-示例海工集团-2"]);
   });
 });

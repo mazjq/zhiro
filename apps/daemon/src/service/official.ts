@@ -138,11 +138,13 @@ export function pruneAutoSources(s: Services): { before: number; after: number }
   for (let i = 0; i < ids.length; i += 500) for (const r of s.domain.db.prepare(`select name from company where id in (${ids.slice(i, i + 500).map(() => "?").join(",")})`).all(...ids.slice(i, i + 500)) as { name: string }[]) cared.add(r.name);
   const seen = new Set<string>(), all = new Set(s.config.sources.map((c) => (c.url ? siteKeyOf(c.url) : c.id)));
   // Links standing for the same company — the same name and the same number in that system — read the same list: one is
-  // kept, the one switched on, then the user's own, then the first. Only where the number is known for both: under one
-  // name two links can be two companies (a branch and the unit above it read 120 posts and 3), and a link not read yet,
-  // or whose post has gone, says nothing about which it is.
+  // kept, the one switched on, then the user's own, then the one that read last (its list is the newest: posts of this
+  // morning are on it, posts taken down yesterday are not). Only where the number is known for both: under one name
+  // two links can be two companies (a branch and the unit above it read 120 posts and 3), and a link not read yet, or
+  // whose post has gone, says nothing about which it is.
   const forCo = (c: SourceConfig) => { const no = c.name ? companyNo(c) : null; return no ? `${c.source}:of:${c.name}:${no}` : ""; };
-  const rank = (c: SourceConfig) => (c.enabled !== false ? 2 : 0) + (!c.auto ? 1 : 0);
+  const read = new Map((s.domain.db.prepare("select config_id id, max(seen_at) t from position_seen group by config_id").all() as { id: string; t: string }[]).map((r) => [r.id, r.t]));
+  const rank = (c: SourceConfig) => `${c.enabled !== false ? 1 : 0}${!c.auto ? 1 : 0}${read.get(c.id) ?? ""}`;
   const stand = new Map<string, SourceConfig>();
   for (const c of s.config.sources) { const k = forCo(c); if (k && (!stand.has(k) || rank(c) > rank(stand.get(k)!))) stand.set(k, c); }
   const keep = s.config.sources.filter((c) => {
