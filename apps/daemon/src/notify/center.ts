@@ -101,19 +101,45 @@ async function deliverOnce(db: Db, ch: Channel | null, now: number, o: DeliverOp
     if (read) { if (set(n.id, "sent", { state: "read", read_at: iso(now), acked_via: "read", next_at: null })) out.read++; continue; }
     // unread (or not knowable): press by urgency, one step at a time, each kept as soon as it is done
     let level = n.level ?? 0, err = readErr;
+    // a way of pressing the tenant has no allowance left for is not asked for again on this notice (it was, every few
+    // minutes until the test began, and nothing said so: three interviews, 2026-11-28…12-07); the next way is tried,
+    // and the notice keeps saying which one could not be used — `level` only counts the ones that went through
+    const spent = new Set(String(n.blocked_reason ?? "").startsWith(SPENT) ? String(n.blocked_reason).slice(SPENT.length).split(",") : []);
     if (ch?.ready() && !(quiet && !ownTest(n))) {
       const close = Number.isFinite(dueAt) && dueAt - now <= 30 * MIN;
       const step = (lv: number) => (close ? [5, 10, 15][lv] : [15, 45, Infinity][lv]) * MIN;
       const ladder: ("app" | "sms" | "phone")[] = n.urgency === "now" ? ["app", ...(o.sms ? ["sms" as const] : []), ...(o.phone && close ? ["phone" as const] : [])] : n.urgency === "today" ? ["app"] : [];
       const wait = (how: string) => (n.urgency === "today" ? 2 * HOUR : step(how === "app" ? 0 : how === "sms" ? 1 : 2));
       for (let i = level; i < ladder.length && age >= wait(ladder[i]); i++) {
-        try { await ch.press(n.message_id, ladder[i]); level = i + 1; out.pressed++; set(n.id, "sent", { level }); }
-        catch (e: any) { err = `${ladder[i] === "app" ? "应用内加急" : ladder[i] === "sms" ? "短信加急" : "电话加急"}没成功：${String(e?.message ?? e).slice(0, 120)}`; break; }
+        if (spent.has(ladder[i])) continue;
+        // an 「知道了」 or a cancel while the last press was on its way: nothing more is sent for this notice
+        try { await ch.press(n.message_id, ladder[i]); out.pressed++; if (!set(n.id, "sent", { level: (level = i + 1) })) break; }
+        catch (e: any) {
+          err = `${PRESS[ladder[i]]}没成功：${String(e?.message ?? e).slice(0, 120)}`;
+          if (!OUT_OF_ALLOWANCE.test(String(e?.message ?? e))) break; // anything else may pass: tried again next time
+          spent.add(ladder[i]);
+        }
       }
     }
-    set(n.id, "sent", { level, last_error: err, next_at: iso(now + (age < HOUR ? 3 * MIN : age < 24 * HOUR ? 15 * MIN : 2 * HOUR)) });
+    set(n.id, "sent", { level, last_error: err || (spent.size ? n.last_error ?? "" : ""), blocked_reason: spent.size ? SPENT + [...spent].join(",") : "", next_at: iso(now + (age < HOUR ? 3 * MIN : age < 24 * HOUR ? 15 * MIN : 2 * HOUR)) });
   }
   return out;
+}
+
+/** `blocked_reason` of a sent notice: the ways of pressing that could not be used, e.g. "press:sms". */
+const SPENT = "press:";
+const PRESS: Record<string, string> = { app: "应用内加急", sms: "短信加急", phone: "电话加急" };
+/** Feishu 230024: the tenant's 加急 allowance is used up — asking again does not help until it is renewed. */
+const OUT_OF_ALLOWANCE = /230024/; // the code arrives as FEISHU_230024
+
+/**
+ * Reminders of the last week that nobody opened before their time and that could not be pressed the way they were
+ * meant to be: what the brief says, so that 「重要的会反复提醒到你看见」 is not believed where it did not hold.
+ */
+export function pressesSpent(db: Db, now = Date.now()): { count: number; ways: string[]; last: string } {
+  const rows = db.prepare("select blocked_reason b, sent_at from notice where state in ('sent', 'unconfirmed') and blocked_reason like ? and sent_at >= ? order by sent_at").all(SPENT + "%", iso(now - 7 * 24 * HOUR)) as { b: string; sent_at: string }[];
+  const ways = [...new Set(rows.flatMap((r) => r.b.slice(SPENT.length).split(",")))].map((w) => PRESS[w] ?? w);
+  return { count: rows.length, ways, last: rows.at(-1)?.sent_at ?? "" };
 }
 
 /** The person says they saw it (the window's 「知道了」). */

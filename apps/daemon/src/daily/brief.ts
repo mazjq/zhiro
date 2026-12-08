@@ -15,7 +15,7 @@ import { ulid } from "ulid";
 import { tx, type Db } from "../db.js";
 import { deadlineBoard } from "../service/pool.js";
 import { beijingDay, sayDate } from "../service/deadlines.js";
-import { enqueue } from "../notify/center.js";
+import { enqueue, pressesSpent } from "../notify/center.js";
 import { SYNC_REASONS, reasonOf } from "../data/index.js";
 
 /** `state` is what the item is about (not its wording, which may count days): an item comes back only when it changes. */
@@ -142,6 +142,10 @@ export function makeBrief(db: Db, now = Date.now()): Brief {
     // said again when the number doubles or halves, not each time it moves by one (it came back every single morning)
     hanging.push({ key: "hang:sources", state: `stuck:${Math.floor(Math.log2(stuck.length))}`, text: `${stuck.length} 个订阅一周多没读成（${parts.join("；")}）：这些公司的岗位可能不全，在「配置 → 订阅」里看`, link: { page: "settings" } });
   }
+
+  // a reminder that went unopened and could not be pressed as far as it should have been: said once for each new one
+  const spent = pressesSpent(db, now);
+  if (spent.count) hanging.push({ key: "hang:press", state: `spent:${spent.last}`, text: `这一周有 ${spent.count} 条提醒发出后没确认到你看过，${spent.ways.join("、")}也没发出去（飞书答：加急额度已用完）。额度恢复之前，这类提醒只会停在飞书里，重要的时间请自己再记一处` });
 
   // past deadlines first (decide or close), then the longest left
   hanging.sort((x, y) => Number(y.key.startsWith("hang:past")) - Number(x.key.startsWith("hang:past")));
