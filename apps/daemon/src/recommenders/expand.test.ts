@@ -79,4 +79,46 @@ describe("待展开 and the start-up tidying of subscriptions agree", () => {
     expect(pruneAutoSources(s)).toEqual({ before: 4, after: 1 });
     expect(s.config.sources.map((c) => c.id)).toEqual(["feishu-jobs-示例机器人"]);
   });
+
+  it("国聘: a post's page stands for its company — the next post of the same company is not one more subscription", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jobos-expand-"));
+    mkdirSync(join(dir, "config"));
+    writeFileSync(join(dir, "config", "jobos.yaml"), "sources: []\n", "utf8");
+    const db = openDb(join(dir, "t.db"));
+    const post = (id: string) => `https://www.iguopin.com/job/detail?id=${id}`;
+    // as the loop left it: one subscription a post, each reading the company's whole list; only the second has been read
+    const sources: any[] = [
+      { id: "iguopin-示例电气集团", source: "iguopin", name: "示例电气集团", url: post("100001"), auto: true, enabled: true },
+      { id: "iguopin-示例电气集团-2", source: "iguopin", name: "示例电气集团", url: post("100002"), rootId: "900001", auto: true, enabled: true },
+      { id: "iguopin-示例电气集团-3", source: "iguopin", name: "示例电气集团", url: "https://www.iguopin.com/company?id=900001", auto: true, enabled: true },
+      { id: "iguopin-示例重工集团", source: "iguopin", name: "示例重工集团", url: post("200001"), auto: true, enabled: true }, // another company: its own
+      { id: "iguopin-示例电气专场", source: "iguopin", name: "示例电气集团", url: "https://shili.iguopin.com/job", auto: true, enabled: true }, // a 专场 reads its project, not the company
+      // one name, two company numbers (a group and a unit of it): two companies, and a post not read yet could be either's
+      { id: "iguopin-示例船舶集团", source: "iguopin", name: "示例船舶集团", url: "https://www.iguopin.com/company?id=910001", auto: true, enabled: true },
+      { id: "iguopin-示例船舶集团-2", source: "iguopin", name: "示例船舶集团", url: "https://www.iguopin.com/company?id=910002", auto: true, enabled: true },
+      { id: "iguopin-示例船舶集团-3", source: "iguopin", name: "示例船舶集团", url: post("400001"), auto: true, enabled: true },
+      // switched off by the person: it does not stand in for the one that reads
+      { id: "iguopin-示例海工集团", source: "iguopin", name: "示例海工集团", url: post("500001"), rootId: "920001", enabled: false },
+      { id: "iguopin-示例海工集团-2", source: "iguopin", name: "示例海工集团", url: post("500002"), auto: true, enabled: true },
+    ];
+    const s: Services = createServices({ db: db, config: testConfig(dir, { sources }) });
+    const row = (o: Partial<Listing>): Listing => ({ externalId: "g1", url: post("100003"), title: "控制算法工程师", company: "示例电气集团", locations: ["成都"], publisher: "iguopin", grade: "官方", isOriginal: true, confidence: 1, cohort: "2027届", batch: "校招", ...o });
+    ingest(s.domain, dir, "iguopin", "iguopin-示例电气集团", [row({}), row({ externalId: "g2", url: post("200001"), company: "示例重工集团" })]);
+    ingest(s.domain, dir, "iguopin", "iguopin-示例船舶集团", [row({ externalId: "g3", url: post("400001"), company: "示例船舶集团" }), row({ externalId: "g4", url: post("500002"), company: "示例海工集团" })]);
+    for (const name of ["示例电气集团", "示例重工集团", "示例船舶集团", "示例海工集团"]) {
+      const id = (db.prepare("select id from company where name = ?").get(name) as { id: string }).id;
+      db.prepare("insert into recommendation(id, company_id, mode, tag, created_at) values (?, ?, 'manual', '重点', ?)").run(`m-${name}`, id, new Date().toISOString());
+    }
+    const id = (db.prepare("select id from company where name = '示例电气集团'").get() as { id: string }).id;
+    // a post nobody has subscribed by its own link: already read by the company's subscription
+    expect(officialLinks(s, id).map((l) => l.configured)).toEqual([true]);
+    expect(addSource(dataOf(s), { url: post("100003"), name: "示例电气集团", auto: true }).id).toBe("iguopin-示例电气集团");
+    expect(addSource(dataOf(s), { url: "https://www.iguopin.com/company?id=900001", name: "示例电气集团", auto: true }).id).toBe("iguopin-示例电气集团-2");
+    // the company's page under another number is another company, whatever the name
+    expect(addSource(dataOf(s), { url: "https://www.iguopin.com/company?id=900009", name: "示例电气集团", auto: true }).id).toBe("iguopin-示例电气集团-4");
+    s.config.sources.pop();
+    // at the next start one is left per company: the one that has been read, which no longer needs its post to be open
+    expect(pruneAutoSources(s)).toEqual({ before: 10, after: 8 });
+    expect(s.config.sources.map((c) => c.id)).toEqual(["iguopin-示例电气集团-2", "iguopin-示例重工集团", "iguopin-示例电气专场", "iguopin-示例船舶集团", "iguopin-示例船舶集团-2", "iguopin-示例船舶集团-3", "iguopin-示例海工集团", "iguopin-示例海工集团-2"]);
+  });
 });
