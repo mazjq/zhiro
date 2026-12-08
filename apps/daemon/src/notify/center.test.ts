@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { seedWorld } from "../eval/seed.js";
 import { callTool } from "../registry.js";
-import { deliver, enqueue, listNotices, noticeStages, type Channel } from "./center.js";
+import { deliver, enqueue, listNotices, noticeStages, pressesSpent, type Channel } from "./center.js";
 import { deadlineReminder, scheduleAllDeadlines } from "../workflows/deadline.js";
 
 const MIN = 60_000, H = 60 * MIN;
@@ -110,6 +110,40 @@ describe("the notice center", () => {
     await deliver(s.domain.db, ch, T0 + 11 * MIN, o);
     await deliver(s.domain.db, ch, T0 + 16 * MIN, o);
     expect(ch.log.filter((l) => l.startsWith("press"))).toEqual(["press app", "press sms", "press phone"]);
+  });
+  it("a way of pressing with no allowance left is asked for once, said, and the next way is still tried", async () => {
+    const { s } = await world();
+    const ch = fake();
+    const press = ch.press;
+    ch.press = async (m, how) => { if (how === "sms") { ch.log.push("refused sms"); throw new Error("FEISHU_230024: Reach the upper limit of urgent message"); } return press(m, how); };
+    const id = enqueue(s.domain.db, { key: "q", kind: "exam", urgency: "now", title: "面试", lines: [], dueAt: new Date(T0 + 25 * MIN).toISOString() }, T0)!;
+    const o = { sms: true, phone: true };
+    for (const at of [0, 6, 11, 13, 16, 19]) await deliver(s.domain.db, ch, T0 + at * MIN, o);
+    // asked for the text message once, not at every pass; the call still came at its time
+    expect(ch.log.filter((l) => /press|refused/.test(l))).toEqual(["press app", "refused sms", "press phone"]);
+    const n = s.domain.db.prepare("select state, level, blocked_reason, last_error from notice where id = ?").get(id) as any;
+    expect(n).toMatchObject({ state: "sent", blocked_reason: "press:sms" });
+    expect(n.last_error).toContain("短信加急没成功");
+    expect(pressesSpent(s.domain.db, T0 + 20 * MIN)).toMatchObject({ count: 1, ways: ["短信加急"] });
+    // the test began unread: the notice ends unconfirmed and still says what could not be done
+    await deliver(s.domain.db, ch, T0 + 26 * MIN, o);
+    expect(s.domain.db.prepare("select state, blocked_reason from notice where id = ?").get(id)).toMatchObject({ state: "unconfirmed", blocked_reason: "press:sms" });
+    expect(pressesSpent(s.domain.db, T0 + 30 * MIN).count).toBe(1);
+  });
+  it("a press that fails for another reason is tried again, and is not reported as out of allowance", async () => {
+    const { s } = await world();
+    const ch = fake();
+    let fail = true;
+    const press = ch.press;
+    ch.press = async (m, how) => { if (fail) throw new Error("fetch failed"); return press(m, how); };
+    const id = enqueue(s.domain.db, { key: "r", kind: "exam", urgency: "now", title: "笔试", lines: [], dueAt: new Date(T0 + 5 * H).toISOString() }, T0)!;
+    await deliver(s.domain.db, ch, T0);
+    await deliver(s.domain.db, ch, T0 + 16 * MIN);
+    expect(state(s.domain.db, id)).toMatchObject({ level: 0, blocked_reason: "" });
+    fail = false;
+    await deliver(s.domain.db, ch, T0 + 20 * MIN);
+    expect(ch.log).toContain("press app");
+    expect(pressesSpent(s.domain.db, T0 + 21 * MIN).count).toBe(0);
   });
   it("a notice about something no longer standing is dropped before it is sent", async () => {
     const { s } = await world();

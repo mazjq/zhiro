@@ -140,6 +140,22 @@ describe("the daily brief", () => {
     expect(state()).not.toBe(four); // 8
   });
 
+  it("a reminder nobody opened that could not be pressed by text message is said, once for each new one", async () => {
+    const db = (await world()).s.domain.db;
+    const now = Date.now(), at = (h: number) => new Date(now - h * H).toISOString();
+    const file = db.prepare("insert into notice(id, key, kind, urgency, title, body, state, blocked_reason, sent_at, created_at, level) values (?, ?, 'exam', 'now', '面试', '[]', ?, ?, ?, ?, 1)");
+    expect(makeBrief(db, now).hanging.find((x) => x.key === "hang:press")).toBeUndefined();
+    file.run("n1", "k1", "unconfirmed", "press:sms", at(30), at(30));
+    file.run("n2", "k2", "read", "press:sms", at(20), at(20));       // opened in the end: it reached the person
+    file.run("n3", "k3", "unconfirmed", "", at(10), at(10));          // unopened, but everything meant to be tried was
+    file.run("n4", "k4", "unconfirmed", "press:sms", at(9 * 24), at(9 * 24)); // more than a week ago
+    const line = makeBrief(db, now).hanging.find((x) => x.key === "hang:press")!;
+    expect(line.text).toBe("这一周有 1 条提醒发出后没确认到你看过，短信加急也没发出去（飞书答：加急额度已用完）。额度恢复之前，这类提醒只会停在飞书里，重要的时间请自己再记一处");
+    const before = line.state;
+    file.run("n5", "k5", "sent", "press:sms", at(1), at(1));
+    expect(makeBrief(db, now).hanging.find((x) => x.key === "hang:press")!.state).not.toBe(before);
+  });
+
   it("a model that answers nothing for two days is the first thing to do; one answer and the line is gone", async () => {
     const db = (await world()).s.domain.db;
     const now = Date.now();
