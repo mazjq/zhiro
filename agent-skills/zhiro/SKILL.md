@@ -35,6 +35,19 @@ Zhiro 是本机的校招系统（岗位库、截止、申请、画像、调研�
 | 今日 | `today.summary` `{ "days": 7 }` | 截止、待确认、待办 |
 | 操作记录 | `history.list` | 直接做过的写，带 `undoable` |
 
+## 每周清单（用户通常从这里开始）
+
+每周一 Zhiro 从这一周的新岗位里挑出约十张卡，随简报发给用户。用户多半不在 Zhiro 窗口里点，而是在对话里跟你说。
+
+- `shortlist.current` 读本周清单（`shortlist.id` 就是下面的 `runId`）。每张卡有 `key`、岗位、为什么选它、还差什么，两句话都引岗位原文。讲给用户听时照卡上的话说。
+- 用户对某张卡表了态，就调 `shortlist.decide` `{ "runId", "key", "decision", "reason"?, "detail"? }` 记下来（直接做）：
+  - 要投 → `apply`：建一条草稿申请，接着可以 `apply.open` / `apply.start`。
+  - 不投 → `skip`，按用户说的原因选 `reason`：只是这一个 `single`；这家公司都不投 `company`；这类岗位都不投 `type`（`detail` 写岗位名里的词）；不去这个城市 `city`（`detail` 写城市）；这个集团只投一个 `group`。后四种会变成以后清单的规则，用户没说到这一层就用 `single`，拿不准问一句。
+  - 先放着 → `hold`（下周再问）；想先补一项再投 → `fill`。
+  - 重点公司卡（没有具体岗位）只能 `seen`，或 `skip` + `company`。
+- **只记用户说过的**：不替用户决定，也不因为用户没提就把剩下的卡标掉。
+- 记错了，或用户改主意：`shortlist.restore` `{ "runId", "positionId" }` 把被挡掉的岗位放回来，那条规则一并撤销。
+
 ## 画像与简历
 
 - `fact.list` 看画像；`fact.upsert` 改（直接做）；`profile.gaps` 看缺口。

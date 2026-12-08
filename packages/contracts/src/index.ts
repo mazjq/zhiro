@@ -813,7 +813,7 @@ export const tools = {
   }),
   "shortlist.decide": defineTool({
     name: "shortlist.decide",
-    description: "本人对短名单一张卡的决定。apply 建草稿；skip 不投，reason 说为什么：single 只是这一个 / company 这家公司不投 / type 这类岗位不投（detail 写岗位名里的词）/ city 不去这个城市（detail 写城市）/ group 这个集团只投一个——后四种会成为以后名单的规则，在 skipped 里可放回撤销；hold 先放着，下周再问；fill 补一下，到期前再问，并在后台写一次补的计划（卡上的 plan / planNote）；seen 看过了（只用在重点公司卡上，那张卡只能 seen 或 skip，skip 即这家公司不投）。",
+    description: "用户对短名单一张卡的决定。助手只在用户说了这张卡怎么办之后替他记，不替用户决定；没说到「这家 / 这类 / 这个城市都不投」就用 single。apply 建草稿；skip 不投，reason 说为什么：single 只是这一个 / company 这家公司不投 / type 这类岗位不投（detail 写岗位名里的词）/ city 不去这个城市（detail 写城市）/ group 这个集团只投一个——后四种会成为以后名单的规则，在 skipped 里可放回撤销；hold 先放着，下周再问；fill 补一下，到期前再问，并在后台写一次补的计划（卡上的 plan / planNote）；seen 看过了（只用在重点公司卡上，那张卡只能 seen 或 skip，skip 即这家公司不投）。",
     input: Type.Object({ runId: Id, key: Type.String(), decision: Type.Union([Type.Literal("apply"), Type.Literal("skip"), Type.Literal("hold"), Type.Literal("fill"), Type.Literal("seen")]), reason: Type.Optional(Type.Union([Type.Literal("single"), Type.Literal("company"), Type.Literal("type"), Type.Literal("city"), Type.Literal("group")])), detail: Type.Optional(Type.String()) }),
     output: Type.Object({ shortlist: Type.Unknown({ description: "更新后的整份短名单，结构同 shortlist.current" }) }),
     effects: WRITE,
@@ -822,7 +822,7 @@ export const tools = {
   }),
   "shortlist.restore": defineTool({
     name: "shortlist.restore",
-    description: "把本周被挡掉的一个岗位放回短名单（本人）；挡它的那条规则（不投的公司 / 排除词 / 不去的城市 / 集团只投一个）一并撤销。",
+    description: "把本周被挡掉的一个岗位放回短名单（用户要放回，或助手记错了决定时）；挡它的那条规则（不投的公司 / 排除词 / 不去的城市 / 集团只投一个）一并撤销。",
     input: Type.Object({ runId: Id, positionId: Id }),
     output: Type.Object({ shortlist: Type.Unknown({ description: "更新后的整份短名单，结构同 shortlist.current" }) }),
     effects: WRITE,

@@ -317,6 +317,21 @@ describe("补一下: a plan written once", async () => {
   }
   const good = { project: "水面无人艇航迹跟踪控制", task: "把航迹跟踪控制器搬到 ROS 里，用 Gazebo 跑一遍仿真并录屏", time: "三个晚上" };
 
+  it("the person's assistant records what they said of a card", async () => {
+    const { s, db, list, card } = setup({ ...good, llm: false });
+    const AGENT = { kind: "agent", via: "mcp" } as any;
+    // 「这家不投」 said in a chat: the card is answered and the rule is made, as when clicked in the window
+    await callTool("shortlist.decide", { runId: list.id, key: card.key, decision: "skip", reason: "company" }, AGENT, s);
+    expect(latestShortlist(db)!.cards.find((c) => c.key === card.key)).toMatchObject({ decision: "skip", reason: "company" });
+    expect(db.prepare("select 1 from recommendation where company_id = ? and mode = 'manual' and tag = '不投'").get(card.companyId)).toBeTruthy();
+    // 「投」 of another card: a draft application
+    const other = list.cards.find((c) => c.key !== card.key && c.positionId)!;
+    await callTool("shortlist.decide", { runId: list.id, key: other.key, decision: "apply" }, AGENT, s);
+    expect(db.prepare("select state from application where position_id = ?").get(other.positionId)).toMatchObject({ state: "draft" });
+    // putting a post back is theirs to ask for in the chat too: answered about the post, not refused for who asks
+    await expect(callTool("shortlist.restore", { runId: list.id, positionId: other.positionId }, AGENT, s)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   it("one held call under shortlist.fill; the plan quotes the post, names the person's project, counts days and other posts; not asked twice", async () => {
     const { s, calls, list, card } = setup(good);
     expect(card.gap).toMatch(/「.+」/);
