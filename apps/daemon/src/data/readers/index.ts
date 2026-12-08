@@ -37,6 +37,11 @@ export function coverKeys(url: string): string[] {
 }
 /** Whether a subscription to `have` already reads what `url` points at. */
 export const covers = (have: string, url: string): boolean => coverKeys(url).includes(siteKeyOf(have));
+/** The company a subscription's link stands for, by its number in that system: "" while not known yet, null where the link stands for no company. */
+export function companyNo(c: { source: string; url?: string; rootId?: unknown }): string | null {
+  const r = c.url ? sources[c.source]?.forCompany?.(c.url) : false;
+  return r ? (typeof r === "string" ? r : String(c.rootId ?? "")) : null;
+}
 
 /** Readers whose rows are a transcription (a 汇总表). "sheet" is a source kind older rows may still carry. */
 export const aggregateIds = (): string[] => [...Object.values(sources).filter((s) => s.aggregate).map((s) => s.id), "sheet"];
