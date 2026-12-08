@@ -132,10 +132,12 @@ export interface Source {
   wholeKey?(url: string): string | undefined;
   /**
    * A link that stands for its company whichever page of the company it is (国聘: a post's page, the company's page):
-   * one subscription per company reads them all. The company's number in that system where the link carries it, else
-   * true (a post's page: the number is learned at the first read and kept as `rootId`).
+   * subscribing to it reads the company's whole list. The company's number in that system where the link carries it,
+   * else true (a post's page: the number is learned at the first read and kept as `rootId`).
    */
   forCompany?(url: string): string | boolean;
+  /** A post's own page: the post's id, as its listing carries it (`externalId`). */
+  postOf?(url: string): string | undefined;
   fetch?(config: SourceConfig, ctx: SourceContext): Promise<Listing[]>;
   /** what the library already knows that saves a request or gets past a blocked page (智联: a job's company number → its campus id) */
   hint?(config: SourceConfig, db: Db): Partial<SourceConfig> | null;

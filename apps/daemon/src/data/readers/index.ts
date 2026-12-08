@@ -37,19 +37,6 @@ export function coverKeys(url: string): string[] {
 }
 /** Whether a subscription to `have` already reads what `url` points at. */
 export const covers = (have: string, url: string): boolean => coverKeys(url).includes(siteKeyOf(have));
-/**
- * Whether `have`, a subscription made for the company `name`, already reads what `url` does: both are links that stand
- * for that company in the same system. ponytail: the company is told by the subscription's name — a post a group's row
- * links from one of its units is read with that unit's subscription only; the reader's own company number is the upgrade.
- */
-export function standsIn(have: { source: string; url?: string; name?: string; rootId?: unknown }, url: string, name: string): boolean {
-  const src = sourceFor(url), a = src?.forCompany?.(url);
-  if (!a || !name || have.source !== src!.id || have.name !== name || !have.url) return false;
-  const b = companyNo(have);
-  // a post's page goes with the subscription made for its company; the company's own page only with one known to be of
-  // that number — under one name two numbers are two companies (a group and one of its units), each keeping its own
-  return b !== null && (typeof a !== "string" || a === b);
-}
 /** The company a subscription's link stands for, by its number in that system: "" while not known yet, null where the link stands for no company. */
 export function companyNo(c: { source: string; url?: string; rootId?: unknown }): string | null {
   const r = c.url ? sources[c.source]?.forCompany?.(c.url) : false;

@@ -1,5 +1,5 @@
 import { updateConfig } from "../config.js";
-import { sourceFor, covers, standsIn } from "./readers/index.js";
+import { sourceFor, covers, companyNo } from "./readers/index.js";
 import type { DataContext, SourceConfig } from "./types.js";
 import type { Columns } from "./sheet.js";
 
@@ -22,12 +22,29 @@ export function saveSources(ctx: DataContext, list: SourceConfig[]): void {
   ctx.onSourcesChanged?.();
 }
 
-/** Subscribe to the site a URL points at. One subscription per site: a second link into the same site, into one part of a site read whole, or standing for a company already subscribed there, returns the existing one (was 155 duplicates). */
+/**
+ * The subscription that already reads the company a link stands for (国聘: a post's page, the company's page — either
+ * reads the company's whole list). Told from what is known, not from names: the company's number where the link
+ * carries it, else the post itself being on the list of a subscription that reads a company. A post nobody lists yet
+ * is subscribed by its link; the start-up tidy then keeps one subscription per company number.
+ */
+export function readsPostOf(ctx: DataContext, url: string): SourceConfig | undefined {
+  const src = sourceFor(url), no = src?.forCompany?.(url);
+  if (!no) return undefined;
+  const live = ctx.sources.filter((c) => c.source === src!.id && c.enabled !== false && companyNo(c) !== null);
+  if (typeof no === "string") return live.find((c) => companyNo(c) === no);
+  const post = src!.postOf?.(url);
+  if (!post) return undefined;
+  const by = new Set((ctx.db.prepare("select s.config_id id from source_listing l join position_seen s on s.position_id = l.position_id where l.provider = ? and l.external_id = ?").all(src!.id, post) as { id: string }[]).map((r) => r.id));
+  return live.find((c) => by.has(c.id));
+}
+
+/** Subscribe to the site a URL points at. One subscription per site: a second link into the same site, into one part of a site read whole, or to a company whose list a subscription already reads, returns the existing one (was 155 duplicates). */
 export function addSource(ctx: DataContext, p: { url: string; name: string; cohort?: string; batch?: string; everyHours?: number; auto?: boolean; columns?: Columns }): { id: string; source: string } {
   p = { ...p, url: p.url.trim() };
   const src = sourceFor(p.url);
   if (!src) throw Object.assign(new Error(`UNSUPPORTED_URL: no pull source detects ${p.url}`), { code: "UNSUPPORTED_URL" });
-  const same = ctx.sources.find((c) => c.url && (covers(c.url, p.url) || standsIn(c, p.url, p.name)));
+  const same = ctx.sources.find((c) => c.url && covers(c.url, p.url)) ?? readsPostOf(ctx, p.url);
   if (same) return { id: same.id, source: same.source };
   const base = `${src.id}-${p.name.replace(/[^\w一-鿿]+/g, "").slice(0, 20) || "src"}`;
   let id = base;

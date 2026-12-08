@@ -1,7 +1,7 @@
 import { dataOf, type Services } from "../registry.js";
 import { NotFound } from "./domain.js";
-import { sources, sourceFor, siteKeyOf, coverKeys, covers, standsIn, companyNo, type SourceConfig } from "../data/index.js";
-import { addSource, runSource, saveSources, reasonOf, SYNC_REASONS } from "../data/index.js";
+import { sources, sourceFor, siteKeyOf, coverKeys, covers, companyNo, type SourceConfig } from "../data/index.js";
+import { addSource, readsPostOf, runSource, saveSources, reasonOf, SYNC_REASONS } from "../data/index.js";
 import { listFacts } from "./profile.js";
 import { terms } from "../recommenders/common.js";
 import { majorStems } from "../recommenders/profile-match.js";
@@ -35,13 +35,12 @@ export function ensureDiscovery(s: Services): void {
  */
 export function officialLinks(s: Services, companyId: string): { url: string; source: string; configured: boolean }[] {
   const rows = s.domain.db.prepare("select distinct apply_url, notice_url from campaign where company_id = ?").all(companyId) as any[];
-  const name = (s.domain.db.prepare("select name from company where id = ?").get(companyId) as { name: string } | undefined)?.name ?? "";
   const urls = [...new Set(rows.flatMap((r) => [r.apply_url, r.notice_url]).filter(Boolean))] as string[];
   const out: { url: string; source: string; configured: boolean }[] = [];
   for (const url of urls) {
     const src = sourceFor(url);
-    if (!src?.fetch || out.some((o) => o.source === src.id && (sameSite(o.url, url) || standsIn({ source: o.source, url: o.url, name }, url, name)))) continue;
-    out.push({ url, source: src.id, configured: s.config.sources.some((c) => c.source === src.id && c.url && (covers(c.url, url) || standsIn(c, url, name))) });
+    if (!src?.fetch || out.some((o) => o.source === src.id && sameSite(o.url, url))) continue;
+    out.push({ url, source: src.id, configured: s.config.sources.some((c) => c.source === src.id && c.url && covers(c.url, url)) || !!readsPostOf(dataOf(s), url) });
   }
   return out;
 }
@@ -67,7 +66,8 @@ export async function syncOfficial(s: Services, companyId: string, opts: { quiet
       message: SYNC_REASONS[reason] + (urls.length ? `：${urls.slice(0, 3).join("、")}。可以用 page.read 读页面，再用 listing.capture / deadline.report 记下来` : "。找到校招官网后用 listing.capture 接入") };
   }
   for (const l of links) {
-    let cfg = s.config.sources.find((c) => c.source === l.source && c.url && (covers(c.url, l.url) || standsIn(c, l.url, co.name)));
+    // looked up link by link: the read of one post's page lists the company's other posts, whose pages then need nothing
+    let cfg = s.config.sources.find((c) => c.source === l.source && c.url && covers(c.url, l.url)) ?? readsPostOf(dataOf(s), l.url);
     if (!cfg) { const added = addSource(dataOf(s), { url: l.url, name: co.name, cohort: "2027届", batch: "校招", auto: true }); cfg = s.config.sources.find((c) => c.id === added.id)!; }
     const r = await runSource(dataOf(s), cfg.id, opts);
     results.push(r.ok ? { url: l.url, source: l.source, ok: true, received: r.result.received, positionsNew: r.result.positionsNew, error: "", reason: "" } : { url: l.url, source: l.source, ok: false, received: 0, positionsNew: 0, error: r.error, reason: reasonOf(r.error) });
@@ -126,7 +126,7 @@ export function caredCompanies(s: Services): string[] {
 
 /**
  * Startup housekeeping of auto-added subscriptions (the user's own are never touched): one per site, one per company
- * where the links stand for the company (国聘), none for one part of a site another subscription reads whole, none whose
+ * number where the links stand for a company (国聘), none for one part of a site another subscription reads whole, none whose
  * link its reader no longer takes (智联's 招考 sites were subscribed as campus sites), and only for
  * companies still cared about — or that would be the moment their subscription went: a company 待展开 stops naming
  * because its site has been read is one whose subscription is doing its work, not one nobody cares about. What a
@@ -137,15 +137,12 @@ export function pruneAutoSources(s: Services): { before: number; after: number }
   const cared = new Set<string>();
   for (let i = 0; i < ids.length; i += 500) for (const r of s.domain.db.prepare(`select name from company where id in (${ids.slice(i, i + 500).map(() => "?").join(",")})`).all(...ids.slice(i, i + 500)) as { name: string }[]) cared.add(r.name);
   const seen = new Set<string>(), all = new Set(s.config.sources.map((c) => (c.url ? siteKeyOf(c.url) : c.id)));
-  // Links standing for one company: one is kept — one that is switched on, then the user's own, then one whose company
-  // is known by its number (it reads without its post, which goes when it closes), then the first. Under one name two
-  // numbers are two companies (a group and a unit of it) and each keeps its own; a link whose number is not known yet
-  // goes with the only number there is, and is left alone where there are two.
-  const nos = new Map<string, Set<string>>();
-  const named = (c: SourceConfig) => (c.name && companyNo(c) !== null ? `${c.source}:of:${c.name}` : "");
-  for (const c of s.config.sources) { const k = named(c), no = k && companyNo(c); if (no) (nos.get(k) ?? nos.set(k, new Set()).get(k)!).add(no); }
-  const forCo = (c: SourceConfig) => { const k = named(c); if (!k) return ""; const no = companyNo(c), known = [...(nos.get(k) ?? [])]; return no ? `${k}:${no}` : known.length > 1 ? "" : `${k}:${known[0] ?? ""}`; };
-  const rank = (c: SourceConfig) => (c.enabled !== false ? 4 : 0) + (!c.auto ? 2 : 0) + (companyNo(c) ? 1 : 0);
+  // Links standing for the same company — the same name and the same number in that system — read the same list: one is
+  // kept, the one switched on, then the user's own, then the first. Only where the number is known for both: under one
+  // name two links can be two companies (a branch and the unit above it read 120 posts and 3), and a link not read yet,
+  // or whose post has gone, says nothing about which it is.
+  const forCo = (c: SourceConfig) => { const no = c.name ? companyNo(c) : null; return no ? `${c.source}:of:${c.name}:${no}` : ""; };
+  const rank = (c: SourceConfig) => (c.enabled !== false ? 2 : 0) + (!c.auto ? 1 : 0);
   const stand = new Map<string, SourceConfig>();
   for (const c of s.config.sources) { const k = forCo(c); if (k && (!stand.has(k) || rank(c) > rank(stand.get(k)!))) stand.set(k, c); }
   const keep = s.config.sources.filter((c) => {

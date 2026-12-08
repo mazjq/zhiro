@@ -115,6 +115,7 @@ export const iguopin: Source = {
   // a post's page reads its company's whole list, as the company's page does: every new post was one more subscription
   // reading the same list (about a hundred companies held 492, 2026-12-08)
   forCompany: (url) => { const t = iguopinUrl(url); return t?.kind === "company" ? t.id! : t?.kind === "job"; },
+  postOf: (url) => { const t = iguopinUrl(url); return t?.kind === "job" ? t.id : undefined; },
   async fetch(cfg, ctx) {
     if (cfg.discover) return discover(cfg, ctx);
     const q = await queryOf(cfg, ctx);
