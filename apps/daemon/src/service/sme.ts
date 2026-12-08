@@ -1,13 +1,11 @@
-import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import type { Db } from "../db.js";
 import { now } from "../db.js";
 import type { Services } from "../services.js";
 import type { WorkflowDef } from "./workflow.js";
 import { readZipEntry, docxText } from "./documents.js";
+import { openPdf } from "./pdf.js";
 import { readBase, parseBaseUrl, guardedFetch } from "../data/index.js";
 import { spawnRun, readRun } from "../agent/worker.js";
 
@@ -20,7 +18,6 @@ import { spawnRun, readRun } from "../agent/worker.js";
  *    part: ~30 output tokens per company), so a whole province costs a few thousand tokens of search, not 100k.
  */
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0 Safari/537.36";
-const run = promisify(execFile);
 
 /** Company names in free text: a Chinese name ending in a legal form. Exported for tests. */
 export function companyNames(text: string): string[] {
@@ -48,9 +45,7 @@ export async function listText(url: string): Promise<string> {
   const ct = res.headers.get("content-type") ?? "";
   const ext = (/\.(pdf|xlsx|docx|xls|doc|html?)(?:$|\?)/i.exec(url)?.[1] ?? "").toLowerCase();
   if (ct.includes("pdf") || ext === "pdf" || buf.subarray(0, 4).toString() === "%PDF") {
-    const dir = mkdtempSync(join(tmpdir(), "jobos-sme-"));
-    try { writeFileSync(join(dir, "a.pdf"), buf); return (await run("pdftotext", ["-layout", "-enc", "UTF-8", join(dir, "a.pdf"), "-"], { maxBuffer: 64 * 1024 * 1024 })).stdout; }
-    finally { rmSync(dir, { recursive: true, force: true }); }
+    return (await openPdf(buf)).text();
   }
   if (buf[0] === 0x50 && buf[1] === 0x4b) { // a zip: xlsx keeps cell text in sharedStrings, docx in document.xml
     const shared = readZipEntry(buf, "xl/sharedStrings.xml");

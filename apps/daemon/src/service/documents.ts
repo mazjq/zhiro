@@ -1,11 +1,8 @@
 import { ulid } from "ulid";
 import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { inflateRawSync } from "node:zlib";
-import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
-import { tmpdir } from "node:os";
 import { parseJsonWithRepair, contentText } from "@earendil-works/pi-ai";
 import type { Db } from "../db.js";
 import { now, tx } from "../db.js";
@@ -13,8 +10,8 @@ import type { Llm } from "../llm.js";
 import { DomainError, NotFound } from "./domain.js";
 import { FACT_KINDS, upsertFact, listFacts } from "./profile.js";
 import { articleText } from "./extract.js";
+import { openPdf } from "./pdf.js";
 
-const run = promisify(execFile);
 export const SUPPORTED = [".html", ".htm", ".docx", ".tex", ".md", ".txt", ".pdf", ".png", ".jpg", ".jpeg", ".webp"];
 const IMAGE_MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 
@@ -63,14 +60,14 @@ export async function extractText(file: string, ext: string): Promise<{ text: st
   if (ext === ".docx") return { text: docxText(readFileSync(file)), images: [] };
   if (ext === ".html" || ext === ".htm") return { text: articleText(readFileSync(file, "utf8"), "file://").text, images: [] };
   if (ext !== ".pdf") return { text: readFileSync(file, "utf8"), images: [] };
-  const { stdout } = await run("pdftotext", ["-layout", "-enc", "UTF-8", "-l", "12", file, "-"], { maxBuffer: 32 * 1024 * 1024 }).catch((e) => { throw new DomainError("PDFTOTEXT_FAILED", `pdftotext 不可用或失败：${e.message}`); });
-  if (stdout.replace(/\s/g, "").length > 200) return { text: stdout, images: [] };
-  // no text layer: render the first two pages and let a vision model read them
-  const dir = mkdtempSync(join(tmpdir(), "jobos-pdf-"));
-  try {
-    await run("pdftoppm", ["-png", "-r", "110", "-f", "1", "-l", "2", file, join(dir, "p")]);
-    return { text: stdout, images: readdirSync(dir).sort().map((f) => ({ data: readFileSync(join(dir, f)).toString("base64"), mimeType: "image/png" })) };
-  } catch { return { text: stdout, images: [] }; } finally { rmSync(dir, { recursive: true, force: true }); }
+  const pdf = await openPdf(readFileSync(file)).catch((e) => { throw new DomainError("PDF_UNREADABLE", `这个 PDF 打不开：${String(e?.message ?? e).slice(0, 120)}`); });
+  const text = await pdf.text(12);
+  if (text.replace(/\s/g, "").length > 200) return { text, images: [] };
+  // no text layer (a scan, a certificate): the first two pages as pictures, for a model that can see
+  const images = await pdf.pictures(2);
+  // neither: said, not passed on as an empty document that reads as 「nothing found in it」
+  if (!images.length && !text.trim()) throw new DomainError("PDF_NO_TEXT", "这个 PDF 里没有文字，也取不出页面图片（多半是扫描件）：请换成图片，或另存成带文字的 PDF");
+  return { text, images };
 }
 
 const KIND_SPEC = `basic {field: 姓名|邮箱|电话|微信|出生年月|政治面貌|籍贯|现居地|预计毕业时间|英语水平|个人主页, value}

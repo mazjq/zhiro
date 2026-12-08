@@ -1,18 +1,13 @@
-import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
+import { openPdf } from "./pdf.js";
 
 /**
  * 新三板 (NEEQ, not 北交所) for 企业情况 (ADR-029 note 2026-09-28): 巨潮 no longer carries these companies, yet their
  * annual reports hold what a candidate wants of a mid-size non-listed employer — headcount, R&D staff, staff pay.
  * 东财 codetable (short name → code), 股转 detailCompany + infoResult (needs X-Requested-With, else a 307 cookie dance),
- * the report PDF (302 + C3VK cookie, replayed), pdftotext -raw; figures from 东财 xinsanban F10. All anonymous.
+ * the report PDF (302 + C3VK cookie, replayed), read in process (pdf.ts); figures from 东财 xinsanban F10. All anonymous.
  */
 const UA = { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0 Safari/537.36" };
 const XHR = { ...UA, "content-type": "application/x-www-form-urlencoded", "x-requested-with": "XMLHttpRequest" };
-const run = promisify(execFile);
 const timeout = () => AbortSignal.timeout(20_000);
 const jsonp = (t: string) => JSON.parse(t.trim().replace(/^null\(/, "").replace(/\)$/, ""));
 const neeq = async (path: string, body: string) => {
@@ -39,7 +34,7 @@ export async function resolveNeeq(name: string, short = norm(name)) {
   return null;
 }
 
-/** 在职员工 table of a NEEQ annual report as pdftotext -raw prints it: blank cells vanish, so the last number is 期末. */
+/** 在职员工 table of a NEEQ annual report read in the order the file draws it: blank cells vanish, so the last number is 期末. */
 export function parseStaff(text: string) {
   const at = text.indexOf("在职员工");
   const sec = at < 0 ? "" : text.slice(at, at + 1500);
@@ -73,13 +68,8 @@ export async function fetchNeeqBasic(code: string) {
   };
   if (!ar) return out;
   out.report = { title: String(ar.disclosureTitle).replace(/^\[[^\]]+\]/, ""), date: ar.publishDate, url: "https://www.neeq.com.cn" + ar.destFilePath };
-  const dir = mkdtempSync(join(tmpdir(), "jobos-neeq-"));
-  try {
-    writeFileSync(join(dir, "a.pdf"), await pdf(out.report.url));
-    const { stdout } = await run("pdftotext", ["-raw", "-enc", "UTF-8", join(dir, "a.pdf"), "-"], { maxBuffer: 64 * 1024 * 1024 });
-    Object.assign(out, parseStaff(stdout), { staffYear: out.report.title.match(/(\d{4})年/)?.[1] ?? "" });
-  } catch (e: any) { out.staffError = String(e?.message ?? e).slice(0, 200); } // headcount lost, the rest of the card still lands
-  finally { rmSync(dir, { recursive: true, force: true }); }
+  try { Object.assign(out, parseStaff(await (await openPdf(await pdf(out.report.url))).text()), { staffYear: out.report.title.match(/(\d{4})年/)?.[1] ?? "" }); }
+  catch (e: any) { out.staffError = String(e?.message ?? e).slice(0, 200); } // headcount lost, the rest of the card still lands
   return out;
 }
 
