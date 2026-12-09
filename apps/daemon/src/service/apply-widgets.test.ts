@@ -92,12 +92,42 @@ $("#start").onclick = () => { let dec = 2020; let year = 0;
   l.querySelector(".phoenix-calendar-month-panel-year-select").onclick = yearsView; };
 </script>`;
 
+/**
+ * 北森's area box, as its public script (beisen-phoenix, AreaSelector) builds it: the list of places is fetched when the
+ * box opens; a search is a substring match over what has arrived, run once per keystroke and not again when the list
+ * arrives; a result row is .area-item-container with the name in .area-text-label and the levels above in .area-item-path.
+ */
+const AREA = `<!doctype html><meta charset="utf-8">
+<div class="form-item"><div class="form-item__title"><label class="form-item__text">期望工作城市</label></div>
+  <div class="form-item__control"><div class="phoenix-select phoenix-select--multi" id="city"><ul><li><input placeholder=""></li></ul><span class="phoenix-select__tipEle"></span></div></div></div>
+<script>
+const PLACES = [["山东省", ""], ["青岛市", "山东省"], ["青岛经济技术开发区", "山东省/青岛市"], ["青岛高新技术产业开发区", "山东省/青岛市"], ["北京市", ""], ["朝阳区", "北京市"], ["吉林省", ""], ["朝阳区", "吉林省/长春市"]];
+document.querySelector("#city").onclick = () => {
+  document.querySelector(".common-unmodeled-layer")?.remove();
+  const l = document.createElement("div"); l.className = "common-unmodeled-layer";
+  l.innerHTML = '<div class="area-selector-container"><div class="area-search-input"><input placeholder="搜索"></div><div class="area-data-container"></div><span class="phoenix-button__content">确定</span></div>';
+  document.body.appendChild(l);
+  let data = [], picked = "";
+  const list = l.querySelector(".area-data-container");
+  const show = (rows, searching) => { list.innerHTML = rows.length ? "" : "暂无搜索结果";
+    for (const [name, path] of rows) { const r = document.createElement("div"); r.className = "area-item-container";
+      r.innerHTML = '<div class="area-item-name"><span class="icon-container">□</span><span class="area-text-label"><mark>' + name.slice(0, 2) + "</mark><span>" + name.slice(2) + "</span></span></div>" + (searching ? '<div class="area-item-path"><span>' + path + "</span></div>" : "");
+      r.querySelector(".icon-container").onclick = () => { picked = (path ? path + "/" : "") + name; }; list.appendChild(r); } };
+  list.textContent = "加载中";
+  setTimeout(() => { data = PLACES; if (!l.querySelector("input").value) show(data.filter(([, p]) => !p), false); }, 700);
+  l.querySelector("input").oninput = (e) => { clearTimeout(l.t); l.t = setTimeout(() => show(data.filter(([n]) => n.includes(e.target.value)), true), 200); };
+  l.querySelector(".phoenix-button__content").onclick = () => { document.querySelector("#city .phoenix-select__tipEle").textContent = picked; l.remove(); };
+};
+</script>`;
+
 describe.skipIf(!CHROME)("widget drivers (Moka sd-*, 北森 phoenix-*)", () => {
   let page: any;
+  let area = "";
   const box = (label: string, nth = 0) => readForm().then((f) => f.fields.filter((x) => x.label === label)[nth]).then((f) => page.locator(`[data-jobos-i="${f!.local}"]`));
   beforeAll(async () => {
     const dir = mkdtempSync(join(tmpdir(), "jobos-widgets-"));
     writeFileSync(join(dir, "w.html"), PAGE, "utf8");
+    writeFileSync(join(dir, "area.html"), AREA, "utf8"); area = pathToFileURL(join(dir, "area.html")).href;
     await openBrowser(dir, pathToFileURL(join(dir, "w.html")).href, { headless: true });
     page = await activePage();
     page.setDefaultTimeout(5000); // as in a run
@@ -139,4 +169,16 @@ describe.skipIf(!CHROME)("widget drivers (Moka sd-*, 北森 phoenix-*)", () => {
     await page.reload();
     expect(await choose(page, await box("学历"), "大专")).toMatch(/没有「大专」/);
   }, 30_000);
+
+  it("北森's area box: waits for its list, takes the row named exactly so, and tells same-named places apart by the level above", async () => {
+    const shown = () => page.evaluate(() => document.querySelector("#city .phoenix-select__tipEle")!.textContent);
+    await page.goto(area);
+    expect(await choose(page, await box("期望工作城市"), "青岛")).toBe(""); // typed only once the list is there; two 开发区 also carry the name
+    expect(await shown()).toBe("山东省/青岛市");
+    await page.goto(area);
+    expect(await choose(page, await box("期望工作城市"), "朝阳区")).toMatch(/同名地区不止一个/);
+    await page.goto(area);
+    expect(await choose(page, await box("期望工作城市"), "北京市朝阳区")).toBe("");
+    expect(await shown()).toBe("北京市/朝阳区");
+  }, 60_000);
 });
