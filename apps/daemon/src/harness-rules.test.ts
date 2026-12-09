@@ -110,6 +110,9 @@ describe("ADR-045: the write budget of a caller without a turn", () => {
     const results: any[] = await Promise.all(positions.slice(0, 11).map((p, i) => callTool("position.watch", { positionId: p.id, priority: 1 }, { ...EXTERNAL, via: i % 2 ? "claude" : "codex" }, s)));
     expect(results.filter((r) => r.action).length).toBe(10);
     expect(results.filter((r) => r.proposal).length).toBe(1);
+    // filling the open form is outside the budget: past it, a box is still set at once (here there is no form: the tool
+    // itself answers, where a card would have been returned)
+    await expect(callTool("apply.set", { local: 0, label: "民族", value: "汉族" }, EXTERNAL, s)).rejects.toMatchObject({ code: "BROWSER_NOT_OPEN" });
     // the embedded turn has its own budget (per turn), the external window does not touch it
     const e: any = await callTool("position.watch", { positionId: positions[11].id, priority: 1 }, EMBEDDED, s);
     expect(e.action).toBeTruthy();

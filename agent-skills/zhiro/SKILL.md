@@ -30,7 +30,7 @@ Zhiro 是本机的校招系统（岗位库、截止、申请、画像、调研�
 | 关注 | `position.watch` `{ "positionId", "priority": 1, "note": "可选" }` | 直接做；`priority: 0` 取消关注 |
 | 准备申请 | `application.create` `{ "positionId", "channel": "official" }` | 直接做，state=draft |
 | 网申填写 | `apply.open` → `apply.start` `{ "applicationId" }`，看 `apply.status`，`apply.pause` / `apply.close` | 打开浏览器自动填，停在提交前；缺的资料会在 `apply.status` 里列出 |
-| 网申补填 | `apply.read` → `apply.set` `{ "local", "value" }` | 自动填完后剩下的、填错的，由你接着填好，用户只做确认：`apply.read` 找到那一栏的 `local`，`apply.set` 写入并回读；下拉没有这个值时会返回可选项，挑一个再设。只填画像里有的或用户说过的，不编。证件号、家庭成员信息、上传文件留给用户；不点提交。多段栏目：`apply.addEntry` `{ "section" }` 加一段，`apply.removeEntry` `{ "section", "entry" }` 删掉网站解析出的重复段、乱段或用户没有的那一类（删完段号会变，先再读一次） |
+| 网申补填 | `apply.read` → `apply.set` `{ "local", "label", "value" }` | 自动填完后剩下的、填错的，由你接着填好，用户只做确认：`apply.read` 找到那一栏的 `local`，`apply.set` 写入并回读；下拉没有这个值时会返回可选项，挑一个再设。`local` 在表单变化后会变，所以要带上栏名（多段的再带 `section`、`entry`），对不上不会写，先再读一次；这几个工具不占「十分钟十条」的额度。只填画像里有的或用户说过的，不编。证件号、家庭成员信息、上传文件留给用户；不点提交。多段栏目：`apply.addEntry` `{ "section" }` 加一段，`apply.removeEntry` `{ "section", "entry" }` 删掉网站解析出的重复段、乱段或用户没有的那一类（删完段号会变，先再读一次） |
 | 标记已投递 | `application.update` `{ "id", "state": "submitted" }` | 先问（确认卡）：用户自己点了提交后再标 |
 | 进展 | `application.timeline` `{ "id" }`、`stage.add` | 面试、笔试等环节 |
 | 今日 | `today.summary` `{ "days": 7 }` | 截止、待确认、待办 |

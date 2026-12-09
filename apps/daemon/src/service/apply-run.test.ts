@@ -60,7 +60,7 @@ describe.skipIf(!CHROME)("开始网申 (ADR-024)", () => {
     expect(runActive()).toBe(true); // waiting for the person: the browser is theirs
     // the assistant may set a box afterwards, but never one the run itself leaves to the person
     const idBox = (await readForm()).fields.find((f) => /身份证/.test(f.label))!;
-    expect(await setField(s, idBox.local, "110101199001010000")).toMatchObject({ ok: false, value: "", reason: expect.stringContaining("不代填") });
+    expect(await setField(s, idBox.local, "110101199001010000", "", { label: idBox.label })).toMatchObject({ ok: false, value: "", reason: expect.stringContaining("不代填") });
     expect(run.resume).toBe("通用版");
     expect(run.attention).toEqual([expect.objectContaining({ label: "邮箱", kind: "和画像不同" })]);
 
@@ -133,7 +133,14 @@ describe.skipIf(!CHROME)("多段经历 (milestone c)", () => {
     // what the run left, the assistant sets box by box: text is written and read back; a list answers with its options
     // when the value is not one of them
     const boxes = (await readForm()).fields;
-    expect(await setField(s, boxes.find((f) => f.label === "民族")!.local, "汉族")).toMatchObject({ ok: true, section: "个人信息", label: "民族", value: "汉族" });
+    const nation = boxes.find((f) => f.label === "民族")!;
+    expect(await setField(s, nation.local, "汉族", "", { label: "民族" })).toMatchObject({ ok: true, section: "个人信息", label: "民族", value: "汉族" });
+    // the number of another box (the form changed since it was read): nothing is written there
+    expect(await setField(s, nation.local, "13800000000", "", { label: "手机号码" })).toMatchObject({ ok: false, value: "汉族", reason: expect.stringContaining("不是你要的那一栏") });
+    // the same box again and again is a loop: the fourth write within two minutes is refused
+    expect((await setField(s, nation.local, "回族", "", { label: "民族" })).ok).toBe(true);
+    expect((await setField(s, nation.local, "汉族", "", { label: "民族" })).ok).toBe(true);
+    expect(await setField(s, nation.local, "回族", "", { label: "民族" })).toMatchObject({ ok: false, value: "汉族", reason: expect.stringContaining("已经写了 3 次") });
     const degree = boxes.find((f) => f.label === "学历" && f.value === "请选择")!;
     expect(await setField(s, degree.local, "硕士")).toMatchObject({ ok: false, options: ["请选择", "本科", "博士"] });
     expect(await setField(s, degree.local, "本科")).toMatchObject({ ok: true, value: "本科" });

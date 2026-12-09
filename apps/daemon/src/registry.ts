@@ -132,7 +132,7 @@ const EXTERNAL_WINDOW_MS = 10 * 60_000;
 let externalInFlight = 0; // writes past the check and not yet recorded: counted so eleven at once cannot all pass (single-threaded, so this is exact)
 function externalWritesRecently(s: Services): number {
   const since = new Date(Date.now() - EXTERNAL_WINDOW_MS).toISOString();
-  const r = s.domain.db.prepare("select count(*) as n from agent_action where at > ? and actor like 'agent:%' and actor not like 'agent:embedded:%' and actor != 'agent:career'").get(since) as { n: number };
+  const r = s.domain.db.prepare("select count(*) as n from agent_action where at > ? and actor like 'agent:%' and actor not like 'agent:embedded:%' and actor != 'agent:career' and (tool not like 'apply.%' or tool = 'apply.reference')").get(since) as { n: number };
   return r.n + externalInFlight;
 }
 
@@ -486,7 +486,7 @@ const handlers: { [N in ToolName]: Handler<N> } = {
   "apply.start": async (i, _a, s) => ({ run: await startRun(s, i.applicationId) }),
   "apply.status": () => ({ run: currentRun() }),
   "apply.platforms": (_i, _a, s) => listPlatforms(s.domain.db),
-  "apply.set": (i, _a, s) => setField(s, i.local, i.value, i.frame ?? ""),
+  "apply.set": (i, _a, s) => setField(s, i.local, i.value, i.frame ?? "", { label: i.label, section: i.section, entry: i.entry }),
   "apply.addEntry": (i, _a, s) => addFormEntry(s, i.section),
   "apply.removeEntry": (i, _a, s) => removeEntry(s, i.section, i.entry),
   "apply.pause": (i, _a, s) => ({ run: pauseRun(s, i.paused) }),
@@ -714,9 +714,13 @@ async function callToolHere(name: string, input: unknown, actor: Actor, s: Servi
       // ⑤ past the budget every write becomes a card: the built-in assistant and an embedded turn count per turn (overflow),
       // an external harness has no turn and is counted over the last ten minutes
       const external = actor.cred === "agent";
-      const overflow = actor.overflow
+      // Filling the open form is not held to the budget, and does not use it up: one form is dozens of boxes, none of
+      // them submitted and each one set again at will. What is guarded there is a wrong box and a loop (setField) —
+      // the person, 2026-12-09: 「防止的应该是误填、死循环，而不是有能填的不填」
+      const onForm = name.startsWith("apply.") && name !== "apply.reference";
+      const overflow = !onForm && (actor.overflow
         || (external && externalWritesRecently(s) >= maxWritesPerTurn(s))
-        || (actor.cred === "turn" && !!actor.turnId && (s.domain.db.prepare("select count(*) as n from agent_action where turn_id = ?").get(actor.turnId) as { n: number }).n >= maxWritesPerTurn(s));
+        || (actor.cred === "turn" && !!actor.turnId && (s.domain.db.prepare("select count(*) as n from agent_action where turn_id = ?").get(actor.turnId) as { n: number }).n >= maxWritesPerTurn(s)));
       const tier = overflow ? "ask" : tierOf(name, contract, inp, s, external);
       if (tier === "ask") {
         const proposal = s.domain.createProposal(name, inp, actorLabel(actor), (inp.note ?? inp.reason ?? "") as string, undefined, actor.turnId);

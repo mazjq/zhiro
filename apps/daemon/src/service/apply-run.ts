@@ -194,6 +194,7 @@ export async function startRun(s: Services, applicationId: string, opts: { tickM
   if (!resume) { resume = pickResume(s.domain.db, x.application.positionId).pick?.resume.name ?? ""; if (resume) s.domain.updateApplication({ id: applicationId, resumeLabel: resume }, "jobos:apply"); }
   stopRun();
   run = { applicationId, positionId: x.application.positionId, title: `${x.companyName} · ${x.title}`, url, resume, state: "准备中", reason: "正在打开专用浏览器", paused: false, filled: 0, attention: [], learned: [], startedAt: now(), updatedAt: now(), bySite: 0, progress: null, platform: platformOf(url)?.name ?? "", company: x.companyName };
+  setLately.clear();
   lastForm = []; ours = new Map(); filledSignature = ""; fillText = ""; lastText = ""; uploaded = false; gone = 0; beforeUpload = null; traces = []; shortened.clear(); hunts = 0; foundAs = "";
   await openBrowser(s.config.vault, url, { headless: opts.headless });
   const every = opts.tickMs ?? 2000;
@@ -503,7 +504,10 @@ const locate = (page: Page, f: { frame: string; local: number }) => frameOf(page
  * no such option, the list is returned to choose from. Nothing is submitted. What goes in counts as the run's own
  * writing, so it is not learned later as something the person typed.
  */
-export async function setField(s: Services, local: number, value: string, frame = ""): Promise<{ ok: boolean; section: string; label: string; value: string; reason: string; options: string[] }> {
+/** box → when the assistant set it, lately: the same box over and over is a loop, not filling */
+const setLately = new Map<string, number[]>();
+
+export async function setField(s: Services, local: number, value: string, frame = "", is: { label?: string; section?: string; entry?: number } = {}): Promise<{ ok: boolean; section: string; label: string; value: string; reason: string; options: string[] }> {
   if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
   for (let i = 0; busy && i < 300; i++) await new Promise((r) => setTimeout(r, 100)); // the run's own look at the form, or its pass, finishes first
   busy = true;
@@ -514,8 +518,15 @@ export async function setField(s: Services, local: number, value: string, frame 
     const f = mapped.find((x) => x.local === local && (x.frame ?? "") === frame);
     if (!f) throw new NotFound(`表单里没有 local=${local} 这一栏（先用 apply.read 再读一次）`);
     const out = (ok: boolean, reason: string, now = f.value, options: string[] = []) => ({ ok, section: f.section, label: f.label, value: now, reason, options });
+    // the numbers move when the form changes (an entry added on the page shifted every box after it, and a value went
+    // into another box, 2026-12-09): the box must still be the one that was read
+    if ((is.label !== undefined && normLabel(is.label) !== normLabel(f.label)) || (is.section !== undefined && is.section !== f.section) || (is.entry !== undefined && is.entry !== (f.entry ?? -1)))
+      return out(false, `local=${local} 现在是「${f.section} / ${f.label}」${(f.entry ?? -1) >= 0 ? `第 ${f.entry} 段` : ""}，不是你要的那一栏：表单变过了，先 apply.read 再设。什么也没写`);
     if (f.type === "file") return out(false, "文件由本人上传");
     if (f.status === "不代填") return out(false, "这一栏不代填：证件号、家庭成员等他人的信息、网站锁定的栏，留给本人");
+    const box = `${f.frame}|${f.section}|${f.entry ?? -1}|${f.label}`, t = Date.now(), lately = (setLately.get(box) ?? []).filter((x) => t - x < 120_000);
+    if (lately.length >= 3) return out(false, "这一栏两分钟内已经写了 3 次，先停下：看页面上这一栏现在是什么，再决定要不要接着写");
+    setLately.set(box, [...lately, t]);
     const why = await write(page, { ...f, proposed: value, status: "可填" }).catch((e) => String(e?.message ?? e).split("\n")[0]);
     const now = (await current(page, f).catch(() => null))?.value ?? "";
     if (why) return out(false, why, now, ["dropdown", "select", "cascader"].includes(f.type) ? (f.options.length ? f.options : await optionsOf(page, locate(page, f)).catch(() => [])) : f.options);
@@ -539,6 +550,7 @@ export async function addFormEntry(s: Services, section: string): Promise<{ ok: 
   try {
     const page = await activePage();
     const before = await entriesIn(section);
+    if (before >= 40) return { ok: false, entries: before, reason: "这一栏目已经有 40 段了，先停下看一眼页面" }; // a loop, not a list
     const ok = await addEntry(page, section, before, () => entriesIn(section));
     const entries = await entriesIn(section);
     if (ok) filledSignature = ""; // the form has a new shape: the run looks at it again instead of taking it for a new page
