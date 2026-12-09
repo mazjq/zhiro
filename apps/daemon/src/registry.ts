@@ -47,7 +47,7 @@ import { mergeEvidence, resolveMergeProposals, dropOrphanCampaigns } from "./ser
 import { resolveFor, recordFact, setOverride, campaignClosesAt as campaignClosesAtOf } from "./service/deadlines.js";
 import { deadlineBoard } from "./service/pool.js";
 import { exploreCandidates } from "./service/explore.js";
-import { startRun, stopRun, pauseRun, currentRun } from "./service/apply-run.js";
+import { startRun, stopRun, pauseRun, currentRun, runActive, setField, addFormEntry, removeEntry } from "./service/apply-run.js";
 import { profileGaps } from "./service/gaps.js";
 import { FACT_KINDS } from "./service/profile.js";
 
@@ -132,7 +132,7 @@ const EXTERNAL_WINDOW_MS = 10 * 60_000;
 let externalInFlight = 0; // writes past the check and not yet recorded: counted so eleven at once cannot all pass (single-threaded, so this is exact)
 function externalWritesRecently(s: Services): number {
   const since = new Date(Date.now() - EXTERNAL_WINDOW_MS).toISOString();
-  const r = s.domain.db.prepare("select count(*) as n from agent_action where at > ? and actor like 'agent:%' and actor not like 'agent:embedded:%' and actor != 'agent:career'").get(since) as { n: number };
+  const r = s.domain.db.prepare("select count(*) as n from agent_action where at > ? and actor like 'agent:%' and actor not like 'agent:embedded:%' and actor != 'agent:career' and (tool not like 'apply.%' or tool = 'apply.reference')").get(since) as { n: number };
   return r.n + externalInFlight;
 }
 
@@ -482,10 +482,13 @@ const handlers: { [N in ToolName]: Handler<N> } = {
   // ADR-032 ①: the application browser is the agent's to open and fill (直接做); the handler's own human-only check was a
   // leftover from before and contradicted it (an embedded Claude Code was refused, 2026-10-13). Submitting stays the person's act.
   "apply.open": (i, _a, s) => openBrowser(s.config.vault, i.url),
-  "apply.read": async (_i, _a, s) => { const form = await readForm(); return { ...form, fields: await mapFields(s.domain.db, s.llm, form.fields) }; },
+  "apply.read": async (_i, _a, s) => { const form = await readForm(); return { ...form, fields: await mapFields(s.domain.db, s.llm, form.fields, undefined, currentRun()?.company) }; },
   "apply.start": async (i, _a, s) => ({ run: await startRun(s, i.applicationId) }),
   "apply.status": () => ({ run: currentRun() }),
   "apply.platforms": (_i, _a, s) => listPlatforms(s.domain.db),
+  "apply.set": (i, _a, s) => setField(s, i.local, i.value, i.frame ?? "", { label: i.label, section: i.section, entry: i.entry }),
+  "apply.addEntry": (i, _a, s) => addFormEntry(s, i.section),
+  "apply.removeEntry": (i, _a, s) => removeEntry(s, i.section, i.entry),
   "apply.pause": (i, _a, s) => ({ run: pauseRun(s, i.paused) }),
   "apply.close": () => { stopRun(); return closeBrowser(); },
   "inbox.accounts": (_i, _a, s) => ({
@@ -592,7 +595,7 @@ const handlers: { [N in ToolName]: Handler<N> } = {
     humanOnly(a);
     if (!i.to.trim()) { cancelMove(s.config.vault); return { pending: null }; }
     // said early and kindly; what actually keeps the copy honest is the file-by-file comparison at the next start
-    if (currentRun() && !["已投递", "已停止", "结果待核实"].includes(currentRun()!.state)) throw new ToolError("BUSY", "有一份网申正在填：填完或停掉再搬");
+    if (runActive()) throw new ToolError("BUSY", "有一份网申正在填：填完或停掉再搬");
     if ((s.domain.db.prepare("select count(*) as n from agent_run where status = 'running'").get() as any).n) throw new ToolError("BUSY", "有调研还在跑：等它跑完再搬");
     try { return { pending: requestMove(s.config.vault, i.to.trim()).to }; } catch (e) { throw coded(e); }
   },
@@ -711,9 +714,13 @@ async function callToolHere(name: string, input: unknown, actor: Actor, s: Servi
       // ⑤ past the budget every write becomes a card: the built-in assistant and an embedded turn count per turn (overflow),
       // an external harness has no turn and is counted over the last ten minutes
       const external = actor.cred === "agent";
-      const overflow = actor.overflow
+      // Filling the open form is not held to the budget, and does not use it up: one form is dozens of boxes, none of
+      // them submitted and each one set again at will. What is guarded there is a wrong box and a loop (setField) —
+      // the person, 2026-12-09: 「防止的应该是误填、死循环，而不是有能填的不填」
+      const onForm = name.startsWith("apply.") && name !== "apply.reference";
+      const overflow = !onForm && (actor.overflow
         || (external && externalWritesRecently(s) >= maxWritesPerTurn(s))
-        || (actor.cred === "turn" && !!actor.turnId && (s.domain.db.prepare("select count(*) as n from agent_action where turn_id = ?").get(actor.turnId) as { n: number }).n >= maxWritesPerTurn(s));
+        || (actor.cred === "turn" && !!actor.turnId && (s.domain.db.prepare("select count(*) as n from agent_action where turn_id = ?").get(actor.turnId) as { n: number }).n >= maxWritesPerTurn(s)));
       const tier = overflow ? "ask" : tierOf(name, contract, inp, s, external);
       if (tier === "ask") {
         const proposal = s.domain.createProposal(name, inp, actorLabel(actor), (inp.note ?? inp.reason ?? "") as string, undefined, actor.turnId);

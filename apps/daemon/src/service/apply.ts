@@ -104,7 +104,7 @@ const READ_FORM = () => {
   const LABEL = ".form-item__text, .ant-form-item-label, .el-form-item__label, .arco-form-item-label, [class^='title-'], [class*=' title-'], [class*='field-title'], [class*='fieldTitle'], [class*='label'], [class*='Label'], label";
   // the field wrapper, skipping the inner "control" / "content" boxes whose class names also contain form-item
   // (Ant Design .ant-form-item-control, Element .el-form-item__content)
-  const itemOf = (el: Element): Element | null => { let it = el.closest(ITEM); while (it && /(form-item-control|form-item__content|FormItem-control)/i.test(it.className?.toString() ?? "")) it = it.parentElement?.closest(ITEM) ?? null; return it; };
+  const itemOf = (el: Element): Element | null => { let it = el.closest(ITEM); while (it && /(form-item-control|form-item__content|form-item__control|FormItem-control)/i.test(it.className?.toString() ?? "")) it = it.parentElement?.closest(ITEM) ?? null; return it; };
   // option and button words ("是" / "否" / "无" / "请选择") are never a field's caption; kept in step with OPTION_WORD below
   const OPTION_WORD = /^(无|否|是|有|没有|请选择|选择|男|女|确定|取消|添加|删除)$/;
   const SECTION = ".createFormSection-title,h1,h2,h3,h4,h5,legend,[class*='blockTitle'],[class*='block-title'],[class*='section-title'],[class*='sectionTitle'],[class*='group-title'],[class*='groupTitle'],[class*='module-title']";
@@ -271,19 +271,22 @@ const ABROAD = /海外|境外|留学|国外/;
 /** Words of an option or a button, never a question: a field "labelled" so was read wrong (READ_FORM keeps its own copy). */
 export const OPTION_WORD = /^(无|否|是|有|没有|请选择|选择|男|女|确定|取消|添加|删除)$/;
 export const normLabel = (s: string) => s.replace(/[（(][^）)]*[）)]/g, "").replace(/[*＊:：\s]/g, "").replace(/^(您的|你的|请输入|请填写|请选择)/, "").trim();
-// 「是否接受意向城市调剂」 is a yes / no question, not the city (it got 「南京」 on 大疆, 2026-10-14)
-export const canonOf = (label: string) => (/是否/.test(label) ? "" : CANON.find(([re]) => re.test(normLabel(label)))?.[1] ?? "");
+// 「是否接受意向城市调剂」 is a yes / no question, not the city (it got 「南京」 on 大疆, 2026-10-14).
+// 「证明人联系方式」 asks for someone else's: it got the person's own phone (2026-12-09)
+const SOMEONE_ELSE = /证明人|推荐人|内推人|联系人|导师|辅导员/;
+export const canonOf = (label: string) => (/是否/.test(label) || SOMEONE_ELSE.test(label) ? "" : CANON.find(([re]) => re.test(normLabel(label)))?.[1] ?? "");
 
 /** A question about the company or the post asked: its answer is for that company (「为什么选择我司」「对岗位的理解」). */
 export const COMPANY_ASKED = /我司|贵司|贵公司|本公司|公司|集团|为什么|为何|原因|动机|了解|认识|看法|理解|加入|应聘|岗位|职位|部门|业务|产品|项目组/;
 /**
- * May an answer the person typed on a form, kept under that form's own label, be copied into this company's form? An
- * answer to a question about the company only where it was given (one learned before answers carried their company is
- * not copied at all); anything else anywhere, long or short — 补充信息 / 在校职务 are the same text on every form
+ * May an answer the person typed on a form, kept under that form's own label, be copied into this company's form? A
+ * card that names a company only into that company's form, whatever it answers (a 职业规划 written for one employer:
+ * the person, 2026-12-09); an answer to a question about the company that names none (learned before answers carried
+ * their company) not at all; anything else anywhere, long or short — 补充信息 / 在校职务 are the same text on every form
  * (replayed on the first library's 15 saved forms: a length rule held back only such self-descriptions).
  */
 export const reusableAnswer = (label: string, learnedAt: string | undefined, company: string | undefined): boolean =>
-  !COMPANY_ASKED.test(label) || (!!learnedAt && !!company && learnedAt === company);
+  learnedAt ? learnedAt === company : !COMPANY_ASKED.test(label);
 
 export interface Mapped extends FormField { factKey: string; proposed: string; source: string; status: "可填" | "由你填写" | "不代填" | "画像里没有" | "上传文件" | "已有内容" | "多段"; how: "规则" | "模型" | "文档" | "" }
 
@@ -315,10 +318,19 @@ function valueFor(facts: any[], key: string, section: string, ref?: Reference | 
     const edu = facts.filter((x) => x.kind === "education" && x.data.school);
     return edu.length ? { value: edu.some((e) => !/[\u4e00-\u9fff]/.test(e.data.school)) ? "是" : "否", source: "由教育经历推出" } : { value: "", source: "" };
   }
+  if (key === "basic.出生年月") {
+    // the profile may hold the month (from a résumé) and the full date (answered on a form) as two cards: a box that
+    // says 年月 gets the month, any other the full date — a calendar of days could not be set from the month (2026-12-09)
+    const born = facts.filter((x) => x.kind === "basic" && ["出生年月", "出生日期", "生日"].includes(normLabel(x.data.field ?? "")));
+    const day = (x: any) => /\d{4}\D+\d{1,2}\D+\d{1,2}/.test(x.data.value ?? "");
+    const hit = (/年月/.test(section.split("|")[1] ?? "") ? born.find((x) => !day(x)) : born.find(day)) ?? born[0];
+    return { value: hit?.data.value ?? "", source: hit ? `基本信息 · ${hit.grade}` : "" };
+  }
   if (kind === "basic" || kind === "pref") {
     // the 意向 cards the recommenders use are named 城市 / 行业; a form asks 期望城市 / 期望行业
     const names = [field, ...(field === "期望城市" ? ["城市"] : field === "期望行业" ? ["行业"] : [])];
-    const hits = facts.filter((x) => (x.kind === "basic" || x.kind === "preference") && names.includes(normLabel(x.data.field ?? "")));
+    const named = facts.filter((x) => (x.kind === "basic" || x.kind === "preference") && names.includes(normLabel(x.data.field ?? "")));
+    const hits = named.some((x) => x.data.company) ? [named.find((x) => x.data.company)!] : named; // the card written for this company, where there is one
     return { value: hits.map((h) => h.data.value).join("、"), source: hits.length ? `${hits[0].kind === "basic" ? "基本信息" : "意向"} · ${hits[0].grade}` : "" };
   }
   if (kind === "education") {
@@ -376,7 +388,9 @@ key 只能取：${LLM_KEYS.join(" / ")}。publication/patent/project/experience/
  * `company`: whose form this is — an answer to a question about another company is not copied here.
  */
 export async function mapFields(db: Db, llm: Llm | undefined, fields: FormField[], ref?: Reference | null, company?: string): Promise<Mapped[]> {
-  const facts = listFacts(db).items;
+  const all = listFacts(db).items;
+  // another company's card is not read here at all; this company's own comes before a general one (valueFor)
+  const facts = all.filter((f) => !(f.kind === "basic" || f.kind === "preference") || !f.data.company || f.data.company === company);
   const out: Mapped[] = fields.map((f) => ({ ...f, factKey: "", proposed: "", source: "", status: "画像里没有", how: "" }));
   const open: Mapped[] = [];
   const others = othersRows(fields.map((f) => f.label));
@@ -392,7 +406,9 @@ export async function mapFields(db: Db, llm: Llm | undefined, fields: FormField[
     const fromDoc = refAnswer(ref, label);
     if (fromDoc && !/^(姓名|电话|邮箱)$/.test(canonOf(label))) { m.factKey = `ref.${fromDoc.key}`; m.how = "文档"; continue; }
     const eduBlock = /教育|学历|学校|education/i.test(m.section);
-    const eduHit = NOT_EDU.test(label) ? undefined : EDU.find(([re]) => re.test(label));
+    // 「专业与课程」 under 培训经历 is that training's, not the degree's major (2026-12-09)
+    const otherList = !eduBlock && /培训|工作|实习|项目|获奖|奖项|证书|社团|实践/.test(m.section);
+    const eduHit = NOT_EDU.test(label) || otherList ? undefined : EDU.find(([re]) => re.test(label));
     // 「取得毕业证时间」「毕业时间」 in 个人信息 ask about the highest degree too
     const edu = eduHit && (eduBlock || ["school", "degree", "major"].includes(eduHit[1]) || (eduHit[1] === "end" && /毕业|学位/.test(label))) ? eduHit : undefined;
     const canon = canonOf(label);
@@ -400,9 +416,10 @@ export async function mapFields(db: Db, llm: Llm | undefined, fields: FormField[
     else if (canon) { m.factKey = `${PERSONAL_CHOICE.test(label) ? "pref" : "basic"}.${canon}`; m.how = "规则"; }
     else if (PERSONAL_CHOICE.test(label)) { m.factKey = `pref.${label}`; m.how = "规则"; }
     // anything the user answered once under this very label: on any site, except an answer about a company, only at that company
-    else if (label && facts.some((f) => (f.kind === "basic" || f.kind === "preference") && normLabel(f.data.field ?? "") === label)) {
-      const f = facts.find((x) => (x.kind === "basic" || x.kind === "preference") && normLabel(x.data.field ?? "") === label)!;
-      if (reusableAnswer(label, f.data.company, company)) { m.factKey = `basic.${label}`; m.how = "规则"; }
+    else if (label && all.some((f) => (f.kind === "basic" || f.kind === "preference") && normLabel(f.data.field ?? "") === label)) {
+      const same = (x: any) => (x.kind === "basic" || x.kind === "preference") && normLabel(x.data.field ?? "") === label;
+      const mine = facts.filter(same), f = mine.find((x) => x.data.company) ?? mine[0] ?? all.find(same)!;
+      if (mine.length && reusableAnswer(label, f.data.company, company)) { m.factKey = `basic.${label}`; m.how = "规则"; }
       else { m.status = "由你填写"; m.source = f.data.company ? `上次在「${f.data.company}」答过这一题，是答那家公司的，这次请你自己写` : "以前答过这一题，但这是问公司的题，要按公司写，这次请你自己写"; }
     }
     else if (!eduBlock && /经历|经验|项目|实习|工作|获奖|论文|专利/.test(m.section)) { m.factKey = /项目/.test(m.section) ? "project" : /获奖/.test(m.section) ? "award" : /论文|专利/.test(m.section) ? "publication" : "experience"; m.how = "规则"; }

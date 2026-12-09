@@ -10,7 +10,7 @@ import { ingest } from "../data/index.js";
 import { upsertFact, listFacts } from "./profile.js";
 import { closeBrowser, activePage, readForm } from "./apply.js";
 import { planBlocks } from "./apply-blocks.js";
-import { startRun, currentRun, stopRun, submittedNow, PARSE_WAIT } from "./apply-run.js";
+import { startRun, currentRun, runActive, setField, addFormEntry, removeEntry, stopRun, submittedNow, PARSE_WAIT } from "./apply-run.js";
 Object.assign(PARSE_WAIT, { step: 150, start: 0, most: 3000 }); // the test page parses nothing
 import type { Services } from "../services.js";
 
@@ -57,6 +57,10 @@ describe.skipIf(!CHROME)("开始网申 (ADR-024)", () => {
     expect(values).toEqual({ inputs: ["李示例", "old@example.com", "13800000000", "", "", ""], degree: "博士研究生", files: [1, 0] });
     const run = currentRun()!;
     expect(run.filled).toBe(3);
+    expect(runActive()).toBe(true); // waiting for the person: the browser is theirs
+    // the assistant may set a box afterwards, but never one the run itself leaves to the person
+    const idBox = (await readForm()).fields.find((f) => /身份证/.test(f.label))!;
+    expect(await setField(s, idBox.local, "110101199001010000", "", { label: idBox.label })).toMatchObject({ ok: false, value: "", reason: expect.stringContaining("不代填") });
     expect(run.resume).toBe("通用版");
     expect(run.attention).toEqual([expect.objectContaining({ label: "邮箱", kind: "和画像不同" })]);
 
@@ -68,6 +72,7 @@ describe.skipIf(!CHROME)("开始网申 (ADR-024)", () => {
     await page.locator("button").click();
     await until(() => currentRun()?.state === "已投递");
     expect(domain.getApplication(app.id)).toMatchObject({ state: "submitted", resumeLabel: "通用版" });
+    expect(runActive()).toBe(false); // over: kept as a record, and page.read may use the browser again
     expect(currentRun()!.learned).toEqual(["政治面貌", "为什么选择我司"]);
     const basics = listFacts(db).items.filter((f) => f.kind === "basic").map((f) => `${f.data.field}=${f.data.value}${f.data.company ? `@${f.data.company}` : ""}`);
     expect(basics).toContain("政治面貌=中共党员");
@@ -81,7 +86,8 @@ const ENTRY = (school = "") => `<div class="apply-fields-1 multi-1">
   <div class="apply-field-a"><div class="title-b">学校名称</div><input value="${school}"></div>
   <div class="apply-field-a"><div class="title-b">专业名称</div><input></div>
   <div class="apply-field-a"><div class="title-b">学历</div><select><option>请选择</option><option>本科</option><option>博士</option></select></div>
-  <div class="apply-field-a"><div class="title-b">就读时间</div><input placeholder="年"><input placeholder="月"><input placeholder="年"><input placeholder="月"></div></div>`;
+  <div class="apply-field-a"><div class="title-b">就读时间</div><input placeholder="年"><input placeholder="月"><input placeholder="年"><input placeholder="月"></div>
+  <span class="del" onclick="const e = this.closest('.apply-fields-1'); const d = document.createElement('div'); d.className = 'modal'; d.style.cssText = 'position:fixed;top:10px;left:10px;background:#fff'; d.innerHTML = '确定删除吗？<button>取消</button><button>确定</button>'; d.lastChild.onclick = () => { e.remove(); d.remove(); }; document.body.appendChild(d);">删除</span></div>`;
 const BLOCKS = `<!doctype html><meta charset="utf-8"><title>申请职位</title>
 <div class="blockTitle-x1">个人信息</div>
 ${["姓名", "邮箱", "手机号码", "政治面貌", "民族"].map((l) => `<div class="apply-field-a"><div class="title-b">${l}</div><input></div>`).join("")}
@@ -90,6 +96,10 @@ ${["姓名", "邮箱", "手机号码", "政治面貌", "民族"].map((l) => `<di
   <div class="apply-field-a"><div class="title-b">公司名称</div><input></div><div class="apply-field-a"><div class="title-b">职位名称</div><input></div>
   <div class="apply-field-a"><div class="title-b">起止时间</div><input placeholder="年"><input placeholder="月"><input placeholder="年"><input placeholder="月"></div>
   <div class="apply-field-a"><div class="title-b">工作职责</div><textarea></textarea></div></div></div>
+<div class="apply-block-1" id="train"><div class="blockTitle-1">培训经历</div><div class="apply-fields-1 multi-1">
+  <div class="apply-field-a"><div class="title-b">培训机构</div><input></div><span class="del" onclick="this.closest('.apply-fields-1').remove()">删除</span></div></div>
+<div class="apply-block-1" id="award"><div class="blockTitle-1">获奖情况 <span class="add"><span>添加</span></span></div><div class="apply-fields-1 multi-1">
+  <div class="apply-field-a"><div class="title-b">奖项名称</div><input></div><div class="apply-field-a"><div class="title-b">获奖时间</div><input type="date"></div></div></div>
 <script>
 document.querySelector("#edu .add").onclick = () => { const d = document.createElement("div"); d.innerHTML = ${JSON.stringify(ENTRY())}; document.querySelector("#edu").appendChild(d.firstElementChild); };
 document.querySelector("#intern .add").onclick = () => { throw new Error("nothing to add here"); };
@@ -108,6 +118,7 @@ describe.skipIf(!CHROME)("多段经历 (milestone c)", () => {
     upsertFact(db, { kind: "education", data: { school: "示例学院", degree: "本科", major: "自动化", period: "2017.09—2021.06" } }, "本人确认");
     upsertFact(db, { kind: "experience", data: { org: "示例科技", role: "算法实习生", period: "2024.07-2024.09", summary: "控制算法实习" } }, "本人确认");
     upsertFact(db, { kind: "experience", data: { org: "校团委", role: "助管", period: "2020.9-2022.6" } }, "本人确认"); // not an internship
+    upsertFact(db, { kind: "award", data: { title: "示例杯控制竞赛一等奖", year: "2019", period: "2019.08—2019.08" } }, "本人确认");
     ingest(domain, vault, "moka", "demo", [{ externalId: "1", url: "https://example.com/j", title: "控制算法工程师", company: "示例汽车", locations: [], publisher: "示例汽车", grade: "官方", isOriginal: true, confidence: 1 } as any]);
     const app = domain.createApplication((db.prepare("select id from position").get() as any).id);
     const html = join(vault, "form.html"); writeFileSync(html, BLOCKS, "utf8");
@@ -119,8 +130,32 @@ describe.skipIf(!CHROME)("多段经历 (milestone c)", () => {
     expect(entries).toEqual(["示例学院||请选择||||", "示例大学|控制科学与工程|博士|2021|09|2027|06"]);
     const intern = await page.evaluate(() => Array.from(document.querySelectorAll("#intern input, #intern textarea")).map((i) => (i as HTMLInputElement).value));
     expect(intern).toEqual(["示例科技", "算法实习生", "2024", "07", "2024", "09", "控制算法实习"]);
+    // what the run left, the assistant sets box by box: text is written and read back; a list answers with its options
+    // when the value is not one of them
+    const boxes = (await readForm()).fields;
+    const nation = boxes.find((f) => f.label === "民族")!;
+    expect(await setField(s, nation.local, "汉族", "", { label: "民族" })).toMatchObject({ ok: true, section: "个人信息", label: "民族", value: "汉族" });
+    // the number of another box (the form changed since it was read): nothing is written there
+    expect(await setField(s, nation.local, "13800000000", "", { label: "手机号码" })).toMatchObject({ ok: false, value: "汉族", reason: expect.stringContaining("不是你要的那一栏") });
+    // the same box again and again is a loop: the fourth write within two minutes is refused
+    expect((await setField(s, nation.local, "回族", "", { label: "民族" })).ok).toBe(true);
+    expect((await setField(s, nation.local, "汉族", "", { label: "民族" })).ok).toBe(true);
+    expect(await setField(s, nation.local, "回族", "", { label: "民族" })).toMatchObject({ ok: false, value: "汉族", reason: expect.stringContaining("已经写了 3 次") });
+    const degree = boxes.find((f) => f.label === "学历" && f.value === "请选择")!;
+    expect(await setField(s, degree.local, "硕士")).toMatchObject({ ok: false, options: ["请选择", "本科", "博士"] });
+    expect(await setField(s, degree.local, "本科")).toMatchObject({ ok: true, value: "本科" });
+    await expect(setField(s, 99999, "x")).rejects.toThrow(/没有 local=99999/);
+    // an award kept to the month, on a calendar of days: its first day, and the report says so
+    expect(await page.evaluate(() => Array.from(document.querySelectorAll("#award input")).map((i) => (i as HTMLInputElement).value))).toEqual(["示例杯控制竞赛一等奖", "2019-08-01"]);
+    expect(currentRun()!.attention).toContainEqual(expect.objectContaining({ section: "获奖情况", kind: "和画像不同", detail: expect.stringContaining("按当月 1 日填的") }));
     const form = await readForm();
     expect(planBlocks(db, form.fields)).toEqual([]); // nothing left: a second pass adds nothing
+    // a section's entries, added and taken out by the assistant: the delete control inside that entry, its confirmation answered
+    expect(await addFormEntry(s, "教育背景")).toMatchObject({ ok: true, entries: 3 });
+    expect(await removeEntry(s, "教育背景", 2)).toMatchObject({ ok: true, left: 2 });
+    expect(await removeEntry(s, "培训经历", 0)).toMatchObject({ ok: true, left: 0 }); // a section the run itself does not fill
+    expect(await removeEntry(s, "实习经历", 0)).toMatchObject({ ok: false, reason: expect.stringContaining("没找到") }); // no delete control there: said, nothing clicked
+    await expect(removeEntry(s, "教育背景", 7)).rejects.toThrow(/没有第 7 段/);
     stopRun();
   }, 60_000);
 });

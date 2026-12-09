@@ -100,7 +100,41 @@ $("#start").onclick = () => { let dec = 2020; let year = 0;
 const AREA = `<!doctype html><meta charset="utf-8">
 <div class="form-item"><div class="form-item__title"><label class="form-item__text">期望工作城市</label></div>
   <div class="form-item__control"><div class="phoenix-select phoenix-select--multi" id="city"><ul><li><input placeholder=""></li></ul><span class="phoenix-select__tipEle"></span></div></div></div>
+<div class="form-item"><div class="form-item__title"><label class="form-item__text">出生日期</label></div>
+  <div class="form-item__control"><div class="phoenix-select" id="born"><input placeholder="请选择"><span class="phoenix-select__tipEle"></span></div></div></div>
+<div class="form-item"><div class="form-item__title"><label class="form-item__text">民族</label></div>
+  <div class="form-item__control"><div class="phoenix-select" id="nation"><input placeholder="请选择"><span class="phoenix-select__tipEle"></span></div></div></div>
 <script>
+// a calendar of days: the grid starts on the Sunday on or before the 1st, so it shows days of the month before, marked on
+// the cell; it stays open on Escape and closes on a click outside it
+document.querySelector("#born").onclick = () => {
+  document.querySelector(".cal-layer")?.remove();
+  const l = document.createElement("div"); l.className = "common-unmodeled-layer cal-layer"; document.body.appendChild(l);
+  let y = 2026, m = 11, dec = 2020;
+  const out = (e) => { if (!l.contains(e.target) && !document.querySelector("#born").contains(e.target)) { l.remove(); document.removeEventListener("mousedown", out); } };
+  document.addEventListener("mousedown", out);
+  const days = () => { l.innerHTML = '<div class="phoenix-date-picker__wrap"><div class="phoenix-calendar-date-panel"><a class="phoenix-calendar-year-select">' + y + '年</a><a class="phoenix-calendar-month-select">' + (m + 1) + '月</a><table><tbody class="phoenix-calendar-tbody"></tbody></table></div></div>';
+    const first = new Date(y, m, 1), d = new Date(y, m, 1 - first.getDay()); let row;
+    for (let i = 0; i < 42; i++, d.setDate(d.getDate() + 1)) { if (i % 7 === 0) row = l.querySelector("tbody").appendChild(document.createElement("tr"));
+      const td = document.createElement("td"), at = new Date(d); td.className = "phoenix-calendar-cell" + (at < first ? " phoenix-calendar-last-month-cell" : at.getMonth() !== m ? " phoenix-calendar-next-month-btn-day" : "");
+      td.innerHTML = '<div class="phoenix-calendar-date">' + at.getDate() + "</div>";
+      td.onclick = () => { document.querySelector("#born .phoenix-select__tipEle").textContent = at.getFullYear() + "-" + String(at.getMonth() + 1).padStart(2, "0") + "-" + String(at.getDate()).padStart(2, "0"); l.remove(); }; row.appendChild(td); }
+    l.querySelector(".phoenix-calendar-year-select").onclick = years; l.querySelector(".phoenix-calendar-month-select").onclick = months; };
+  const years = () => { l.innerHTML = '<div class="phoenix-date-picker__wrap"><div class="phoenix-calendar-date-panel"><span class="phoenix-calendar-year-panel-prev-decade-btn">«</span><span class="phoenix-calendar-year-panel-next-decade-btn">»</span></div></div>';
+    const p = l.querySelector(".phoenix-calendar-date-panel"); p.children[0].onclick = () => { dec -= 10; years(); }; p.children[1].onclick = () => { dec += 10; years(); };
+    for (let k = dec - 1; k <= dec + 10; k++) { const c = document.createElement("td"); c.className = "phoenix-calendar-year-panel-cell" + (k < dec ? " phoenix-calendar-year-panel-last-decade-cell" : k > dec + 9 ? " phoenix-calendar-year-panel-next-decade-cell" : "");
+      c.innerHTML = '<a class="phoenix-calendar-year-panel-year">' + k + "</a>"; c.onclick = () => { if (k < dec) { dec -= 10; years(); } else if (k > dec + 9) { dec += 10; years(); } else { y = k; days(); } }; p.appendChild(c); } };
+  const months = () => { l.innerHTML = '<div class="phoenix-date-picker__wrap"><div class="phoenix-calendar-date-panel"></div></div>';
+    for (let k = 0; k < 12; k++) { const c = document.createElement("a"); c.className = "phoenix-calendar-month-panel-month"; c.textContent = (k + 1) + "月"; c.onclick = () => { m = k; days(); }; l.firstChild.firstChild.appendChild(c); } };
+  days();
+};
+// a list in a layer of its own, whose rows are drawn a moment after it opens
+document.querySelector("#nation").onclick = () => {
+  document.querySelector(".list-layer")?.remove();
+  const l = document.createElement("div"); l.className = "common-unmodeled-layer list-layer"; document.body.appendChild(l);
+  setTimeout(() => { l.innerHTML = '<div class="phoenix-single-select-list"><ul>' + ["汉族", "回族", "满族"].map((t) => '<li class="phoenix-single-select-list__item"><div class="phoenix-single-select-list__tipSpan">' + t + "</div></li>").join("") + "</ul></div>";
+    l.querySelectorAll(".phoenix-single-select-list__item").forEach((it) => it.onclick = () => { document.querySelector("#nation .phoenix-select__tipEle").textContent = it.textContent; l.remove(); }); }, 400);
+};
 const PLACES = [["山东省", ""], ["青岛市", "山东省"], ["青岛经济技术开发区", "山东省/青岛市"], ["青岛高新技术产业开发区", "山东省/青岛市"], ["北京市", ""], ["朝阳区", "北京市"], ["吉林省", ""], ["朝阳区", "吉林省/长春市"]];
 document.querySelector("#city").onclick = () => {
   document.querySelector(".common-unmodeled-layer")?.remove();
@@ -180,5 +214,27 @@ describe.skipIf(!CHROME)("widget drivers (Moka sd-*, 北森 phoenix-*)", () => {
     await page.goto(area);
     expect(await choose(page, await box("期望工作城市"), "北京市朝阳区")).toBe("");
     expect(await shown()).toBe("北京市/朝阳区");
+  }, 60_000);
+
+  it("北森's calendar of days: the day of this month, never the same number greyed in from the month before; a calendar left open does not spoil the next control", async () => {
+    const tip = (id: string) => page.evaluate((i: string) => document.querySelector(`#${i} .phoenix-select__tipEle`)!.textContent, id);
+    await page.goto(area);
+    // January 2000 begins on a Saturday: its first row holds 26–31 December, and that 29 comes first in the grid
+    expect(await choose(page, await box("出生日期"), "2000-01-29")).toBe("");
+    expect(await tip("born")).toBe("2000-01-29");
+    // 2019 stands greyed at the head of the 2020s: a click there only turns the page
+    await page.goto(area);
+    expect(await choose(page, await box("出生日期"), "2019-12-01")).toBe("");
+    expect(await tip("born")).toBe("2019-12-01");
+    await page.goto(area);
+    expect(await choose(page, await box("出生日期"), "2001.03")).toMatch(/具体到日/);
+    expect(await choose(page, await box("民族"), "汉族")).toBe(""); // the refused calendar is gone, and the list is read once its rows are there
+    expect(await tip("nation")).toBe("汉族");
+    // and when the calendar is still open (it does not close on Escape), the next control closes it first
+    await page.goto(area);
+    await page.locator("#born").click();
+    await page.keyboard.press("Escape");
+    expect(await choose(page, await box("民族"), "回族")).toBe("");
+    expect(await page.locator(".cal-layer").count()).toBe(0);
   }, 60_000);
 });

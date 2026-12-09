@@ -27,7 +27,9 @@ export function optionAliases(value: string): string[] {
   const cet = v.match(/^(?:cet|大学英语)\s*[-－]?\s*([46四六])\s*级?$/i) ?? v.match(/^(?:英语)?([46四六])级$/);
   if (cet) { const n = /[4四]/.test(cet[1]) ? "四" : "六", d = n === "四" ? "4" : "6"; return [v, `大学英语${n}级`, `英语${n}级`, `${n}级`, `CET-${d}`, `CET${d}`, `CET ${d}`]; }
   if (/^(tem|专业英语)\s*[-－]?\s*([48四八])/i.test(v)) { const n = /[4四]/.test(v.replace(/^\D*/, "")) ? "四" : "八"; return [v, `专业英语${n}级`, `英语专业${n}级`, `TEM-${n === "四" ? 4 : 8}`]; }
-  return [v];
+  // a level or a degree under the other name a form gives it: 省级 is offered as 省部级 or 省区级, 本科 as 学士 where the box asks 学位
+  const same = [["省级", "省部级", "省区级"], ["本科", "学士"]].find((p) => p.includes(v));
+  return same ? [v, ...same.filter((x) => x !== v)] : [v];
 }
 
 /** The texts an option for this value may carry: "9" / "09" / "9月" / "09月" for a month, the value and its aliases otherwise. */
@@ -302,9 +304,42 @@ async function mokaDate(page: Page, el: Locator, value: string): Promise<string>
   return (await waitFor(async () => shown.includes(year) || ((await el.inputValue().catch(() => "")) ?? "").includes(year), 1500)) ? "" : "选了但页面没有显示";
 }
 
+/** What a dropdown offers, read by opening it and closing it again: for an assistant that has to choose one. */
+export async function optionsOf(page: Page, el: Locator): Promise<string[]> {
+  const beisenBox = el.locator("xpath=ancestor-or-self::*[contains(@class,'phoenix-select')][1]");
+  const own = (await familyOf(el)) === "beisen" && (await beisenBox.count()) > 0;
+  if (own) await closeLayers(page);
+  await press(own ? beisenBox : el);
+  const rows = page.locator(`${ROWS}, [class*='Select-menu'] [class*='item'], .ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option, .el-select-dropdown__item, .atsx-select-dropdown [role='option'], [role='option']`);
+  const read = () => rows.evaluateAll((els) => [...new Set(els.filter((e) => (e as HTMLElement).getBoundingClientRect().height > 0).map((e) => (e.textContent ?? "").trim()).filter(Boolean))]);
+  await waitFor(async () => (await read()).length > 0, 2500);
+  const out = await read().catch(() => [] as string[]);
+  await page.keyboard.press("Escape").catch(() => {});
+  if (own) await closeLayers(page);
+  return out.slice(0, 80);
+}
+
 // ---------- 北森 (phoenix)
 
 const LAYER = ".common-unmodeled-layer";
+// a select's rows: the plain list, and the one with a search box that longer lists get (民族, 获奖级别, 到岗时间 on a
+// live form, 2026-12-09: every pick there answered 「没有…这个选项」). Read from the site's script: li.<block>__item.
+const ROWS = ".phoenix-selectList__listItem, .phoenix-single-select-list__item";
+
+/**
+ * Close whatever pop-up the control before left open. A calendar refused for want of a day does not close on Escape:
+ * it then took the next control's click (「locator.click: Timeout」, eighteen award dates), or was read as the next
+ * control's own list (「没有『汉族』这个选项」 90 ms later) — 2026-12-09. The second try is a click that lands outside
+ * every pop-up and on nothing: the events alone, sent to <body>.
+ */
+async function closeLayers(page: Page): Promise<void> {
+  const open = () => page.locator(`${LAYER}:visible`).count().then((n) => n > 0, () => false);
+  if (!(await open())) return;
+  await page.keyboard.press("Escape").catch(() => {});
+  if (await waitFor(async () => !(await open()), 600)) return;
+  await page.evaluate(() => { for (const t of ["mousedown", "mouseup", "click"]) document.body.dispatchEvent(new MouseEvent(t, { bubbles: true })); }).catch(() => {});
+  await waitFor(async () => !(await open()), 1200);
+}
 
 async function beisen(page: Page, el: Locator, value: string, monthBox: boolean): Promise<string> {
   const ctl = el.locator("xpath=ancestor-or-self::*[contains(@class,'phoenix-select') or contains(@class,'phoenix-auto-complete-container')][1]");
@@ -314,6 +349,7 @@ async function beisen(page: Page, el: Locator, value: string, monthBox: boolean)
   const own = el.locator("xpath=ancestor-or-self::*[contains(concat(' ',normalize-space(@class),' '),' phoenix-select ')][1]");
   const box = (await own.count()) ? own : ctl;
   const shown = async () => ((await box.locator(".phoenix-select__tipEle, [class*='singleLabel']").first().textContent({ timeout: 300 }).catch(() => "")) ?? "").trim() || (await el.inputValue().catch(() => "")).trim();
+  await closeLayers(page);
   await ctl.click({ timeout: 3000 });
   const layer = page.locator(`${LAYER}:visible`).last();
   // an auto-complete (学校) has no layer until you type, and its suggestions come from the server a moment later
@@ -344,13 +380,29 @@ async function beisen(page: Page, el: Locator, value: string, monthBox: boolean)
     await page.waitForTimeout(300);
     return (await el.inputValue().catch(() => "")).trim() === value.trim() ? "名称已经填进去了，但没能在网站的候选里点选，请看一眼这一栏" : "网站的候选里没有这一项";
   }
-  // what opened decides how to choose
+  // what opened decides how to choose — once it has drawn something to choose from (a list read before its rows were
+  // there had no option at all)
+  const CAL = ".phoenix-date-picker__wrap, [class*='phoenix-calendar']";
+  await waitFor(async () => (await layer.locator(`.area-selector-container, ${CAL}`).count()) + (await page.locator(ROWS).count()) > 0, 2500);
   if (await layer.locator(".area-selector-container").count()) return beisenArea(page, layer, value);
-  if (await layer.locator(".phoenix-date-picker__wrap, [class*='phoenix-calendar']").count()) return beisenDate(page, layer, value);
-  const r = await pick(page, layer, ".phoenix-selectList__listItem", variants(value, monthBox), !monthBox);
+  if (await layer.locator(CAL).count()) {
+    const r = await beisenDate(page, layer, value);
+    if (r) { await closeLayers(page); return r; }
+    // read back what the calendar took: the 29th of the month before went in unnoticed (2026-12-09)
+    const d = isoOf(value)!;
+    await waitFor(async () => /\d{4}\D+\d/.test(await shown()), 1500);
+    const now = await shown(), got = now.replace(/\D/g, "");
+    return !got || got.startsWith(d.y + d.m + (got.length >= 8 ? d.d : "")) ? "" : `页面上选成了「${now}」，不是「${value}」，请在页面上改`;
+  }
+  // the rows are in the layer; where this list is drawn elsewhere, wherever they are on the page
+  const r = await pick(page, (await layer.locator(ROWS).count()) ? layer : page.locator("body"), ROWS, variants(value, monthBox), !monthBox);
   if (r !== "") { await page.keyboard.press("Escape").catch(() => {}); return r ?? `没有「${value}」这个选项`; }
   return (await waitFor(async () => (await shown()).includes(value) || variants(value, monthBox).map(norm).includes(norm(await shown())), 2000)) ? "" : "选了但页面没有显示";
 }
+
+// the years of the decade on show. The panel also holds the year before it and the year after, greyed: a click there
+// turns the page and selects nothing (2019 from the 2020s: 「日历里没选上月份」, 2026-12-09)
+const YEARS = ":not([class*='last-decade']):not([class*='next-decade']) > .phoenix-calendar-year-panel-year";
 
 async function beisenDate(page: Page, layer: Locator, value: string): Promise<string> {
   const m = value.match(/(\d{4})\D{0,2}(\d{1,2})?(?:\D{0,2}(\d{1,2}))?/);
@@ -360,8 +412,8 @@ async function beisenDate(page: Page, layer: Locator, value: string): Promise<st
   if (full && !day) { await page.keyboard.press("Escape").catch(() => {}); return "这里要具体到日，画像里只有年月"; }
   await layer.locator(full ? ".phoenix-calendar-year-select" : ".phoenix-calendar-month-panel-year-select").first().click();
   for (let i = 0; i < 15; i++) {
-    if ((await pick(page, layer, ".phoenix-calendar-year-panel-year, .phoenix-calendar-year-panel-cell", [year], false)) === "") break;
-    const years = (await layer.locator(".phoenix-calendar-year-panel-year, .phoenix-calendar-year-panel-cell").allTextContents()).map((t) => Number(t.trim())).filter(Boolean);
+    if ((await pick(page, layer, YEARS, [year], false)) === "") break;
+    const years = (await layer.locator(YEARS).allTextContents()).map((t) => Number(t.trim())).filter(Boolean);
     if (!years.length || i === 14) { await page.keyboard.press("Escape").catch(() => {}); return "日历里翻不到这一年"; }
     await layer.locator(Number(year) < Math.min(...years) ? "[class*='prev-decade-btn']" : "[class*='next-decade-btn']").first().click({ timeout: 3000 });
   }
@@ -369,9 +421,10 @@ async function beisenDate(page: Page, layer: Locator, value: string): Promise<st
   if ((await pick(page, layer, ".phoenix-calendar-month-panel-month, [class*='month-panel-cell']", [month], false)) !== "") { await page.keyboard.press("Escape").catch(() => {}); return "日历里没选上月份"; }
   if (full) {
     const d = String(Number(day));
-    const cell = layer.locator(".phoenix-calendar-tbody .phoenix-calendar-date").filter({ hasText: new RegExp(`^\\s*${d}\\s*$`) });
-    const inMonth = cell.filter({ hasNot: page.locator("[class*='last-month'], [class*='next-month']") });
-    if (!(await inMonth.count())) return "日历里没选上日期";
+    // the grid also shows the last days of the month before and the first of the month after, marked on the cell (td)
+    // around the number: looked for inside the number, the mark was never found, and the 29th clicked was December's
+    const inMonth = layer.locator(".phoenix-calendar-tbody td:not([class*='last-month']):not([class*='next-month']) .phoenix-calendar-date").filter({ hasText: new RegExp(`^\\s*${d}\\s*$`) });
+    if ((await inMonth.count()) !== 1) return "日历里没选上日期";
     await inMonth.first().click();
   }
   return "";

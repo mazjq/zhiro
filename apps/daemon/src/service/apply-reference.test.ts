@@ -76,6 +76,36 @@ describe("what the first real Moka form got wrong", () => {
     expect(code.status).toBe("不代填");
   });
 
+  it("someone else's phone is not the person's; a training's 专业 is not the degree's; a calendar of days gets the full birthday when the profile has it", async () => {
+    const d = db();
+    upsertFact(d, { kind: "basic", data: { field: "电话", value: "13800000000" } }, "本人确认");
+    upsertFact(d, { kind: "basic", data: { field: "出生年月", value: "2001.03" } }, "材料自述");
+    upsertFact(d, { kind: "basic", data: { field: "出生日期", value: "2001-03-09" } }, "本人确认");
+    const [own, referee, course, born, month] = await mapFields(d, undefined, [
+      field("手机号码"), field("证明人联系方式", "text", { section: "工作经历" }), field("专业与课程", "text", { section: "培训经历" }),
+      field("出生日期", "dropdown"), field("出生年月"),
+    ].map((f, i) => ({ ...f, index: i })));
+    expect(own).toMatchObject({ status: "可填", proposed: "13800000000" });
+    expect(referee.proposed).toBe("");
+    expect(referee.status).toBe("由你填写");
+    expect(course.proposed).toBe("");
+    expect(course.status).toBe("由你填写");
+    expect(born).toMatchObject({ status: "可填", proposed: "2001-03-09" });
+    expect(month).toMatchObject({ status: "可填", proposed: "2001.03" });
+  });
+
+  it("a card that names a company answers that company's form only, and comes before a general card there", async () => {
+    const d = db();
+    upsertFact(d, { kind: "basic", data: { field: "职业规划", value: "在示例汽车做底盘控制", company: "示例汽车" } }, "本人确认");
+    const ask = (company?: string) => mapFields(d, undefined, [{ ...field("职业规划", "textarea", { section: "求职意向" }), index: 0 }], undefined, company).then((m) => m[0]);
+    expect(await ask("示例汽车")).toMatchObject({ status: "可填", proposed: "在示例汽车做底盘控制" });
+    expect(await ask("北山机器人")).toMatchObject({ status: "由你填写", proposed: "", source: expect.stringContaining("示例汽车") });
+    expect(await ask()).toMatchObject({ status: "由你填写", proposed: "" });
+    upsertFact(d, { kind: "basic", data: { field: "职业规划", value: "做运动控制算法" } }, "本人确认");
+    expect((await ask("示例汽车")).proposed).toBe("在示例汽车做底盘控制");
+    expect((await ask("北山机器人")).proposed).toBe("做运动控制算法");
+  });
+
   it("matches English levels across their names", () => {
     expect(optionAliases("CET-6")).toEqual(expect.arrayContaining(["大学英语六级", "英语六级", "六级"]));
     expect(pickOption(["大学英语四级", "大学英语六级", "专业英语八级"], "CET-6")).toBe("大学英语六级");
@@ -86,6 +116,10 @@ describe("what the first real Moka form got wrong", () => {
     expect(pickOption(["中共党员", "中共预备党员", "共青团员"], "党员")).toBe(""); // was 中共党员, the first that merely contains it
     expect(pickOption(["中共党员", "中共预备党员"], "中共党员")).toBe("中共党员");
     expect(pickOption(["请选择", "硕士研究生", "博士研究生"], "博士")).toBe("博士研究生");
+    expect(pickOption(["国家级", "省部级", "校级"], "省级")).toBe("省部级");
+    expect(pickOption(["学士", "硕士", "博士"], "本科")).toBe("学士");
+    expect(["省级", "省部级", "校级"].map((v) => pickOption(["班组级", "院校级", "县市级", "省区级", "国家级", "国际级"], v))).toEqual(["省区级", "省区级", "院校级"]);
+    expect(pickOption(["专科", "本科", "硕士"], "本科")).toBe("本科");
     const d = db();
     upsertFact(d, { kind: "basic", data: { field: "政治面貌", value: "党员" } }, "本人确认");
     upsertFact(d, { kind: "basic", data: { field: "民族", value: "满族" } }, "本人确认");

@@ -7,7 +7,7 @@ import { DomainError, NotFound } from "./domain.js";
 import { openBrowser, browserOpen, activePage, readForm, mapFields, normLabel, reusableAnswer, SENSITIVE, peopleSection, type Mapped, type FormField } from "./apply.js";
 import { pickResume, resumeByLabel } from "./resumes.js";
 import { listFacts, upsertFact } from "./profile.js";
-import { choose } from "./apply-widgets.js";
+import { choose, optionsOf } from "./apply-widgets.js";
 import { planBlocks, slotsOf, valueIn, addEntry, blockKind, partOf, planRecords, sameName, projectPart, isOngoingBox, studyEnd, visitEntries, leftOut } from "./apply-blocks.js";
 import { readReference } from "./apply-reference.js";
 const MAX_ENTRIES = 30;
@@ -170,6 +170,8 @@ export function submittedNow(text: string, textAtFill: string, fields: { label: 
 }
 
 export const currentRun = (): Run | null => run;
+/** A run that still has the browser: being filled, or waiting for the person to submit. One that is over stays as a record only. */
+export const runActive = (): boolean => !!run && !["已投递", "已停止", "结果待核实"].includes(run.state);
 
 function set(s: Services, patch: Partial<Run>) {
   if (!run) return;
@@ -192,10 +194,11 @@ export async function startRun(s: Services, applicationId: string, opts: { tickM
   if (!resume) { resume = pickResume(s.domain.db, x.application.positionId).pick?.resume.name ?? ""; if (resume) s.domain.updateApplication({ id: applicationId, resumeLabel: resume }, "jobos:apply"); }
   stopRun();
   run = { applicationId, positionId: x.application.positionId, title: `${x.companyName} · ${x.title}`, url, resume, state: "准备中", reason: "正在打开专用浏览器", paused: false, filled: 0, attention: [], learned: [], startedAt: now(), updatedAt: now(), bySite: 0, progress: null, platform: platformOf(url)?.name ?? "", company: x.companyName };
+  setLately.clear();
   lastForm = []; ours = new Map(); filledSignature = ""; fillText = ""; lastText = ""; uploaded = false; gone = 0; beforeUpload = null; traces = []; shortened.clear(); hunts = 0; foundAs = "";
   await openBrowser(s.config.vault, url, { headless: opts.headless });
   const every = opts.tickMs ?? 2000;
-  const loop = () => { timer = setTimeout(async () => { if (!busy) { busy = true; try { await tick(s); } catch (e: any) { set(s, { state: "待你操作", reason: `出错了：${String(e?.message ?? e).split("\n")[0]}` }); } finally { busy = false; } } if (run && !["已投递", "已停止", "结果待核实"].includes(run.state)) loop(); }, every); };
+  const loop = () => { timer = setTimeout(async () => { if (!busy) { busy = true; try { await tick(s); } catch (e: any) { set(s, { state: "待你操作", reason: `出错了：${String(e?.message ?? e).split("\n")[0]}` }); } finally { busy = false; } } if (runActive()) loop(); }, every); };
   loop();
   return run;
 }
@@ -330,10 +333,9 @@ async function tick(s: Services): Promise<void> {
     const autoMonth = f.placeholder === "月" && wroteYear === `${f.section}|${f.label}`;
     if (cur && (cur.disabled || (!EMPTY.test(cur.value) && !autoMonth))) continue; // filled or locked by the site meanwhile: not ours
     let why = await write(page, f).catch((e) => String(e?.message ?? e).split("\n")[0]);
-    // 「最快可到岗时间」 on a calendar of days: the profile says the month, and its first day is what that means. No other
-    // date is guessed a day for.
-    const ym = /^(\d{4})\D{1,2}(\d{1,2})\D?$/.exec(f.proposed.trim());
-    if (why.startsWith("这里要选到具体哪一天") && /到岗|入职/.test(f.label) && ym) why = await write(page, { ...f, proposed: `${ym[1]}-${ym[2].padStart(2, "0")}-01` }).catch((e) => String(e?.message ?? e).split("\n")[0]);
+    // 「最快可到岗时间」 on a calendar of days: the profile says the month, and its first day is what that means. The
+    // only other date given a day is an award's (fillBlocks); a birthday never is.
+    if (WANTS_DAY.test(why) && /到岗|入职/.test(f.label) && firstOf(f.proposed)) why = await write(page, { ...f, proposed: firstOf(f.proposed) }).catch((e) => String(e?.message ?? e).split("\n")[0]);
     wroteYear = !why && f.placeholder === "年" ? `${f.section}|${f.label}` : "";
     if (why) { attention.push({ section: f.section, label: f.label, kind: "没填上", detail: why }); await keepDom(s, page, f, why); } else { filled++; ours.set(keyOf(f), f.proposed); }
     if (!why && shortened.has(keyOf(f))) attention.push({ section: f.section, label: f.label, kind: "和画像不同", detail: `这一栏最多 ${shortened.get(keyOf(f))} 字，已按句截短，请看一眼` });
@@ -448,7 +450,13 @@ async function fillBlocks(s: Services, page: Page, attention: Attention[]): Prom
       if (!v) continue;
       // N3: a control that already shows something else (a select's default 「本科」 in the PhD's entry) is left alone but reported
       if (!EMPTY.test(f.value.trim())) { if (f.value.trim().normalize("NFKC") !== v.normalize("NFKC")) attention.push({ section: f.section, label: `${next.name} · ${f.label}`, kind: "和画像不同", detail: `表单里是「${f.value.trim()}」，画像里是「${v}」` }); continue; }
-      const why = await write(page, { ...f, proposed: v, factKey: "", source: "", status: "可填", how: "" }).catch((e) => String(e?.message ?? e).split("\n")[0]);
+      let why = await write(page, { ...f, proposed: v, factKey: "", source: "", status: "可填", how: "" }).catch((e) => String(e?.message ?? e).split("\n")[0]);
+      // an award is kept to the month; a calendar of days gets its first day, and the report says so (fourteen awards
+      // were left without a date on one form, 2026-12-09)
+      if (next.kind === "award" && WANTS_DAY.test(why) && firstOf(v)) {
+        why = await write(page, { ...f, proposed: firstOf(v), factKey: "", source: "", status: "可填", how: "" }).catch((e) => String(e?.message ?? e).split("\n")[0]);
+        if (!why) attention.push({ section: f.section, label: `${next.name} · ${f.label}`, kind: "和画像不同", detail: `这里要选到日，画像里只到月（${v}），按当月 1 日填的，请核对` });
+      }
       if (why) { attention.push({ section: f.section, label: `${next.name} · ${f.label}`, kind: "没填上", detail: why }); await keepDom(s, page, f as Mapped, why); } else filled++;
     }
   }
@@ -488,6 +496,124 @@ async function current(page: Page, f: Mapped): Promise<{ value: string; disabled
 
 const frameOf = (page: Page, f: Mapped | { frame: string }): Frame => (f.frame ? page.frames().find((x) => x.url() === f.frame) ?? page.mainFrame() : page.mainFrame());
 const locate = (page: Page, f: { frame: string; local: number }) => frameOf(page, f).locator(`[data-jobos-i="${f.local}"]`).first();
+
+/**
+ * One box, set by the assistant after the run's own pass — the person asked that what is left be filled for them, not
+ * listed for them (2026-12-09). The run's own writers, and the same boxes never touched: 证件号, other people's details,
+ * a box the site has locked, a file. A text box is overwritten. The value is read back from the page; where a list has
+ * no such option, the list is returned to choose from. Nothing is submitted. What goes in counts as the run's own
+ * writing, so it is not learned later as something the person typed.
+ */
+/** box → when the assistant set it, lately: the same box over and over is a loop, not filling */
+const setLately = new Map<string, number[]>();
+
+export async function setField(s: Services, local: number, value: string, frame = "", is: { label?: string; section?: string; entry?: number } = {}): Promise<{ ok: boolean; section: string; label: string; value: string; reason: string; options: string[] }> {
+  if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
+  for (let i = 0; busy && i < 300; i++) await new Promise((r) => setTimeout(r, 100)); // the run's own look at the form, or its pass, finishes first
+  busy = true;
+  try {
+    const page = await activePage();
+    page.setDefaultTimeout(5000);
+    const mapped = await mapFields(s.domain.db, undefined, (await readForm()).fields, undefined, run?.company);
+    const f = mapped.find((x) => x.local === local && (x.frame ?? "") === frame);
+    if (!f) throw new NotFound(`表单里没有 local=${local} 这一栏（先用 apply.read 再读一次）`);
+    const out = (ok: boolean, reason: string, now = f.value, options: string[] = []) => ({ ok, section: f.section, label: f.label, value: now, reason, options });
+    // the numbers move when the form changes (an entry added on the page shifted every box after it, and a value went
+    // into another box, 2026-12-09): the box must still be the one that was read
+    if ((is.label !== undefined && normLabel(is.label) !== normLabel(f.label)) || (is.section !== undefined && is.section !== f.section) || (is.entry !== undefined && is.entry !== (f.entry ?? -1)))
+      return out(false, `local=${local} 现在是「${f.section} / ${f.label}」${(f.entry ?? -1) >= 0 ? `第 ${f.entry} 段` : ""}，不是你要的那一栏：表单变过了，先 apply.read 再设。什么也没写`);
+    if (f.type === "file") return out(false, "文件由本人上传");
+    if (f.status === "不代填") return out(false, "这一栏不代填：证件号、家庭成员等他人的信息、网站锁定的栏，留给本人");
+    const box = `${f.frame}|${f.section}|${f.entry ?? -1}|${f.label}`, t = Date.now(), lately = (setLately.get(box) ?? []).filter((x) => t - x < 120_000);
+    if (lately.length >= 3) return out(false, "这一栏两分钟内已经写了 3 次，先停下：看页面上这一栏现在是什么，再决定要不要接着写");
+    setLately.set(box, [...lately, t]);
+    const why = await write(page, { ...f, proposed: value, status: "可填" }).catch((e) => String(e?.message ?? e).split("\n")[0]);
+    const now = (await current(page, f).catch(() => null))?.value ?? "";
+    if (why) return out(false, why, now, ["dropdown", "select", "cascader"].includes(f.type) ? (f.options.length ? f.options : await optionsOf(page, locate(page, f)).catch(() => [])) : f.options);
+    ours.set(keyOf(f), value);
+    if (run) set(s, { attention: run.attention.filter((a) => !(a.section === f.section && a.label === f.label)) });
+    return out(true, "", now);
+  } finally { busy = false; }
+}
+
+/** The entries a repeated section has now. */
+const entryNos = (fields: FormField[], section: string) => [...new Set(fields.filter((f) => f.section === section && (f.entry ?? -1) >= 0).map((f) => f.entry!))];
+const entriesIn = async (section: string) => entryNos((await readForm()).fields, section).length;
+
+/**
+ * One more entry in a repeated section (教育经历, 获奖情况 …), for the assistant to fill with apply.set.
+ */
+export async function addFormEntry(s: Services, section: string): Promise<{ ok: boolean; entries: number; reason: string }> {
+  if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
+  for (let i = 0; busy && i < 300; i++) await new Promise((r) => setTimeout(r, 100));
+  busy = true;
+  try {
+    const page = await activePage();
+    const before = await entriesIn(section);
+    if (before >= 40) return { ok: false, entries: before, reason: "这一栏目已经有 40 段了，先停下看一眼页面" }; // a loop, not a list
+    const ok = await addEntry(page, section, before, () => entriesIn(section));
+    const entries = await entriesIn(section);
+    if (ok) filledSignature = ""; // the form has a new shape: the run looks at it again instead of taking it for a new page
+    return { ok, entries, reason: ok ? "" : "没能添加新的一段（没找到这一段的「添加」，或点了没有出现新的一段）" };
+  } finally { busy = false; }
+}
+
+/**
+ * Take one entry out of a repeated section: a record the site's résumé parser made up or doubled, an empty 工作经历 the
+ * person does not have. The entry's own delete control is the one inside the smallest wrapper that holds all of this
+ * entry's boxes and none of another's; a confirmation that follows is answered. Done only when the section then has one
+ * entry fewer. Other people's sections (家庭成员) are the person's own to edit.
+ */
+export async function removeEntry(s: Services, section: string, entry: number): Promise<{ ok: boolean; left: number; reason: string }> {
+  if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
+  if (peopleSection(section)) return { ok: false, left: -1, reason: "这一段是他人的信息，留给本人改" };
+  for (let i = 0; busy && i < 300; i++) await new Promise((r) => setTimeout(r, 100));
+  busy = true;
+  try {
+    const page = await activePage();
+    // any section that repeats, also one the run does not fill itself (工作经历, 培训经历)
+    const fields = (await readForm()).fields;
+    const slots = entryNos(fields, section);
+    const slot = { fields: fields.filter((f) => f.section === section && f.entry === entry && f.type !== "file") };
+    if (!slot.fields.length) throw new NotFound(`「${section}」里没有第 ${entry} 段（先用 apply.read 再读一次；段号从 0 起）`);
+    const frame = frameOf(page, slot.fields[0]);
+    const found = await frame.locator("body").evaluate((_b, locals) => {
+      const mine = new Set(locals.map(String));
+      const txt = (e: Element) => (e.textContent ?? "").replace(/\s+/g, "");
+      const first = document.querySelector(`[data-jobos-i="${locals[0]}"]`);
+      for (let a = first?.parentElement ?? null; a && a !== document.body; a = a.parentElement) {
+        const stamped = Array.from(a.querySelectorAll("[data-jobos-i]")).map((e) => e.getAttribute("data-jobos-i")!);
+        if (stamped.some((i) => !mine.has(i))) return { ok: false, html: "" }; // past this entry: nothing inside it deletes it
+        if (stamped.length < mine.size) continue;
+        const del = Array.from(a.querySelectorAll("*")).find((e) => (e as HTMLElement).offsetHeight > 0 && ((!e.children.length && /^(删除|移除|删除本段|删除此段)$/.test(txt(e))) || /删除|移除|delete|remove/i.test(`${e.getAttribute("title") ?? ""}${e.getAttribute("aria-label") ?? ""}`)));
+        if (del) { del.setAttribute("data-jobos-del", "1"); return { ok: true, html: "" }; }
+        if (a.parentElement && Array.from(a.parentElement.querySelectorAll("[data-jobos-i]")).some((e) => !mine.has(e.getAttribute("data-jobos-i")!))) return { ok: false, html: a.outerHTML.slice(0, 30_000) };
+      }
+      return { ok: false, html: "" };
+    }, slot.fields.map((f) => f.local));
+    if (!found.ok) {
+      // kept for whoever teaches the tool this site's delete control (local only)
+      if (found.html && run) { const file = join(s.config.vault, "runs", "apply", `${run.applicationId}.debug.html`); writeFileSync(file, ((existsSync(file) ? readFileSync(file, "utf8") : "") + `\n<!-- ${now()} ${section} / entry ${entry}: no delete control found -->\n` + found.html).slice(-400_000), "utf8"); }
+      return { ok: false, left: slots.length, reason: "没找到这一段的删除按钮，请在页面上删" };
+    }
+    await frame.locator("[data-jobos-del]").first().click({ timeout: 3000 });
+    await frame.locator("[data-jobos-del]").evaluateAll((els) => els.forEach((e) => e.removeAttribute("data-jobos-del"))).catch(() => {});
+    const gone = async () => (await entriesIn(section)) < slots.length;
+    const until = async (ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await gone().catch(() => false)) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
+    if (!(await until(1200))) {
+      // 「确定删除吗？」: the confirming button of whatever dialog is showing — its whole text is the word
+      const yes = page.locator("[role='dialog'], [class*='modal'], [class*='Modal'], [class*='dialog'], [class*='Dialog'], [class*='confirm'], [class*='popover'], [class*='layer']").locator("button, a, span, div").filter({ hasText: /^\s*(确定|确认|删除|是)\s*$/ }).last();
+      if (await yes.isVisible().catch(() => false)) await yes.click({ timeout: 3000 }).catch(() => {});
+    }
+    const ok = await until(4000);
+    if (ok) filledSignature = "";
+    return { ok, left: await entriesIn(section), reason: ok ? "" : "点了删除，但这一段还在，请在页面上看一眼" };
+  } finally { busy = false; }
+}
+
+/** What a control answers when it wants a day and the value stops at the month; and that month's first day. */
+const WANTS_DAY = /具体到日|具体哪一天/;
+const firstOf = (v: string) => { const m = /^(\d{4})\D{1,2}(\d{1,2})\D?$/.exec(v.trim()); return m ? `${m[1]}-${m[2].padStart(2, "0")}-01` : ""; };
 
 /** Write one field and read it back after blur. Returns "" on success, otherwise why it did not take. */
 async function write(page: Page, f: Mapped): Promise<string> {
