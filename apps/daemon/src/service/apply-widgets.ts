@@ -304,6 +304,21 @@ async function mokaDate(page: Page, el: Locator, value: string): Promise<string>
   return (await waitFor(async () => shown.includes(year) || ((await el.inputValue().catch(() => "")) ?? "").includes(year), 1500)) ? "" : "选了但页面没有显示";
 }
 
+/** What a dropdown offers, read by opening it and closing it again: for an assistant that has to choose one. */
+export async function optionsOf(page: Page, el: Locator): Promise<string[]> {
+  const beisenBox = el.locator("xpath=ancestor-or-self::*[contains(@class,'phoenix-select')][1]");
+  const own = (await familyOf(el)) === "beisen" && (await beisenBox.count()) > 0;
+  if (own) await closeLayers(page);
+  await press(own ? beisenBox : el);
+  const rows = page.locator(`${LAYER} .phoenix-selectList__listItem, [class*='Select-menu'] [class*='item'], .ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option, .el-select-dropdown__item, .atsx-select-dropdown [role='option'], [role='option']`);
+  const read = () => rows.evaluateAll((els) => [...new Set(els.filter((e) => (e as HTMLElement).getBoundingClientRect().height > 0).map((e) => (e.textContent ?? "").trim()).filter(Boolean))]);
+  await waitFor(async () => (await read()).length > 0, 2500);
+  const out = await read().catch(() => [] as string[]);
+  await page.keyboard.press("Escape").catch(() => {});
+  if (own) await closeLayers(page);
+  return out.slice(0, 80);
+}
+
 // ---------- 北森 (phoenix)
 
 const LAYER = ".common-unmodeled-layer";

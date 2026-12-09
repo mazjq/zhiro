@@ -7,7 +7,7 @@ import { DomainError, NotFound } from "./domain.js";
 import { openBrowser, browserOpen, activePage, readForm, mapFields, normLabel, reusableAnswer, SENSITIVE, peopleSection, type Mapped, type FormField } from "./apply.js";
 import { pickResume, resumeByLabel } from "./resumes.js";
 import { listFacts, upsertFact } from "./profile.js";
-import { choose } from "./apply-widgets.js";
+import { choose, optionsOf } from "./apply-widgets.js";
 import { planBlocks, slotsOf, valueIn, addEntry, blockKind, partOf, planRecords, sameName, projectPart, isOngoingBox, studyEnd, visitEntries, leftOut } from "./apply-blocks.js";
 import { readReference } from "./apply-reference.js";
 const MAX_ENTRIES = 30;
@@ -495,6 +495,35 @@ async function current(page: Page, f: Mapped): Promise<{ value: string; disabled
 
 const frameOf = (page: Page, f: Mapped | { frame: string }): Frame => (f.frame ? page.frames().find((x) => x.url() === f.frame) ?? page.mainFrame() : page.mainFrame());
 const locate = (page: Page, f: { frame: string; local: number }) => frameOf(page, f).locator(`[data-jobos-i="${f.local}"]`).first();
+
+/**
+ * One box, set by the assistant after the run's own pass — the person asked that what is left be filled for them, not
+ * listed for them (2026-12-09). The run's own writers, and the same boxes never touched: 证件号, other people's details,
+ * a box the site has locked, a file. A text box is overwritten. The value is read back from the page; where a list has
+ * no such option, the list is returned to choose from. Nothing is submitted. What goes in counts as the run's own
+ * writing, so it is not learned later as something the person typed.
+ */
+export async function setField(s: Services, local: number, value: string, frame = ""): Promise<{ ok: boolean; section: string; label: string; value: string; reason: string; options: string[] }> {
+  if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
+  for (let i = 0; busy && i < 300; i++) await new Promise((r) => setTimeout(r, 100)); // the run's own look at the form, or its pass, finishes first
+  busy = true;
+  try {
+    const page = await activePage();
+    page.setDefaultTimeout(5000);
+    const mapped = await mapFields(s.domain.db, undefined, (await readForm()).fields, undefined, run?.company);
+    const f = mapped.find((x) => x.local === local && (x.frame ?? "") === frame);
+    if (!f) throw new NotFound(`表单里没有 local=${local} 这一栏（先用 apply.read 再读一次）`);
+    const out = (ok: boolean, reason: string, now = f.value, options: string[] = []) => ({ ok, section: f.section, label: f.label, value: now, reason, options });
+    if (f.type === "file") return out(false, "文件由本人上传");
+    if (f.status === "不代填") return out(false, "这一栏不代填：证件号、家庭成员等他人的信息、网站锁定的栏，留给本人");
+    const why = await write(page, { ...f, proposed: value, status: "可填" }).catch((e) => String(e?.message ?? e).split("\n")[0]);
+    const now = (await current(page, f).catch(() => null))?.value ?? "";
+    if (why) return out(false, why, now, ["dropdown", "select", "cascader"].includes(f.type) ? (f.options.length ? f.options : await optionsOf(page, locate(page, f)).catch(() => [])) : f.options);
+    ours.set(keyOf(f), value);
+    if (run) set(s, { attention: run.attention.filter((a) => !(a.section === f.section && a.label === f.label)) });
+    return out(true, "", now);
+  } finally { busy = false; }
+}
 
 /** What a control answers when it wants a day and the value stops at the month; and that month's first day. */
 const WANTS_DAY = /具体到日|具体哪一天/;

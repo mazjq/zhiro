@@ -1352,6 +1352,15 @@ export const tools = {
     execution: "sync",
     errors: [],
   }),
+  "apply.set": defineTool({
+    name: "apply.set",
+    description: "在开着的网申表单里改一栏：自动填完之后剩下的、填错的，由助手接着填好，本人只做确认。`local` 和 `frame` 取自 apply.read。文本框直接写入（覆盖原值）；下拉、日期、地区按文字选（日期写 2024-06 或 2024-06-15）；单选 / 复选按选项文字。写完回读页面上的实际值放在 value 里，和要的不一样就是没成，看 reason。下拉里没有这个值时 options 是这一栏的可选项，从里面挑一个再设。只填画像里有的、或本人说过的内容，不编。证件号、家庭成员等他人的信息、网站锁定的栏、上传文件不代填。永不点击提交。",
+    input: Type.Object({ local: Type.Number(), value: Type.String(), frame: Type.Optional(Type.String()) }),
+    output: Type.Object({ ok: Type.Boolean(), section: Type.String(), label: Type.String(), value: Type.String(), reason: Type.String(), options: Type.Array(Type.String()) }),
+    effects: { localWrite: false, externalAction: true, dataEgress: true, reversible: true },
+    execution: "sync",
+    errors: ["BROWSER_NOT_OPEN", "NOT_FOUND", "NO_PAGE"],
+  }),
   "apply.pause": defineTool({
     name: "apply.pause",
     description: "暂停 / 继续当前网申。暂停后不再开始新的写入。",
