@@ -47,7 +47,7 @@ import { mergeEvidence, resolveMergeProposals, dropOrphanCampaigns } from "./ser
 import { resolveFor, recordFact, setOverride, campaignClosesAt as campaignClosesAtOf } from "./service/deadlines.js";
 import { deadlineBoard } from "./service/pool.js";
 import { exploreCandidates } from "./service/explore.js";
-import { startRun, stopRun, pauseRun, currentRun, runActive, setField } from "./service/apply-run.js";
+import { startRun, stopRun, pauseRun, currentRun, runActive, setField, addFormEntry, removeEntry } from "./service/apply-run.js";
 import { profileGaps } from "./service/gaps.js";
 import { FACT_KINDS } from "./service/profile.js";
 
@@ -487,6 +487,8 @@ const handlers: { [N in ToolName]: Handler<N> } = {
   "apply.status": () => ({ run: currentRun() }),
   "apply.platforms": (_i, _a, s) => listPlatforms(s.domain.db),
   "apply.set": (i, _a, s) => setField(s, i.local, i.value, i.frame ?? ""),
+  "apply.addEntry": (i, _a, s) => addFormEntry(s, i.section),
+  "apply.removeEntry": (i, _a, s) => removeEntry(s, i.section, i.entry),
   "apply.pause": (i, _a, s) => ({ run: pauseRun(s, i.paused) }),
   "apply.close": () => { stopRun(); return closeBrowser(); },
   "inbox.accounts": (_i, _a, s) => ({

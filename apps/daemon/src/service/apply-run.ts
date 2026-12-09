@@ -525,6 +525,77 @@ export async function setField(s: Services, local: number, value: string, frame 
   } finally { busy = false; }
 }
 
+/** The entries a repeated section has now. */
+const entriesIn = async (section: string) => slotsOf((await readForm()).fields).filter((x) => x.section === section).length;
+
+/**
+ * One more entry in a repeated section (教育经历, 获奖情况 …), for the assistant to fill with apply.set.
+ */
+export async function addFormEntry(s: Services, section: string): Promise<{ ok: boolean; entries: number; reason: string }> {
+  if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
+  for (let i = 0; busy && i < 300; i++) await new Promise((r) => setTimeout(r, 100));
+  busy = true;
+  try {
+    const page = await activePage();
+    const before = await entriesIn(section);
+    const ok = await addEntry(page, section, before, () => entriesIn(section));
+    const entries = await entriesIn(section);
+    if (ok) filledSignature = ""; // the form has a new shape: the run looks at it again instead of taking it for a new page
+    return { ok, entries, reason: ok ? "" : "没能添加新的一段（没找到这一段的「添加」，或点了没有出现新的一段）" };
+  } finally { busy = false; }
+}
+
+/**
+ * Take one entry out of a repeated section: a record the site's résumé parser made up or doubled, an empty 工作经历 the
+ * person does not have. The entry's own delete control is the one inside the smallest wrapper that holds all of this
+ * entry's boxes and none of another's; a confirmation that follows is answered. Done only when the section then has one
+ * entry fewer. Other people's sections (家庭成员) are the person's own to edit.
+ */
+export async function removeEntry(s: Services, section: string, entry: number): Promise<{ ok: boolean; left: number; reason: string }> {
+  if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
+  if (peopleSection(section)) return { ok: false, left: -1, reason: "这一段是他人的信息，留给本人改" };
+  for (let i = 0; busy && i < 300; i++) await new Promise((r) => setTimeout(r, 100));
+  busy = true;
+  try {
+    const page = await activePage();
+    const slots = slotsOf((await readForm()).fields).filter((x) => x.section === section);
+    const slot = slots.find((x) => x.entry === entry);
+    if (!slot) throw new NotFound(`「${section}」里没有第 ${entry} 段（先用 apply.read 再读一次；段号从 0 起）`);
+    const frame = frameOf(page, slot.fields[0]);
+    const found = await frame.locator("body").evaluate((_b, locals) => {
+      const mine = new Set(locals.map(String));
+      const txt = (e: Element) => (e.textContent ?? "").replace(/\s+/g, "");
+      const first = document.querySelector(`[data-jobos-i="${locals[0]}"]`);
+      for (let a = first?.parentElement ?? null; a && a !== document.body; a = a.parentElement) {
+        const stamped = Array.from(a.querySelectorAll("[data-jobos-i]")).map((e) => e.getAttribute("data-jobos-i")!);
+        if (stamped.some((i) => !mine.has(i))) return { ok: false, html: "" }; // past this entry: nothing inside it deletes it
+        if (stamped.length < mine.size) continue;
+        const del = Array.from(a.querySelectorAll("*")).find((e) => (e as HTMLElement).offsetHeight > 0 && ((!e.children.length && /^(删除|移除|删除本段|删除此段)$/.test(txt(e))) || /删除|移除|delete|remove/i.test(`${e.getAttribute("title") ?? ""}${e.getAttribute("aria-label") ?? ""}`)));
+        if (del) { del.setAttribute("data-jobos-del", "1"); return { ok: true, html: "" }; }
+        if (a.parentElement && Array.from(a.parentElement.querySelectorAll("[data-jobos-i]")).some((e) => !mine.has(e.getAttribute("data-jobos-i")!))) return { ok: false, html: a.outerHTML.slice(0, 30_000) };
+      }
+      return { ok: false, html: "" };
+    }, slot.fields.map((f) => f.local));
+    if (!found.ok) {
+      // kept for whoever teaches the tool this site's delete control (local only)
+      if (found.html && run) { const file = join(s.config.vault, "runs", "apply", `${run.applicationId}.debug.html`); writeFileSync(file, ((existsSync(file) ? readFileSync(file, "utf8") : "") + `\n<!-- ${now()} ${section} / entry ${entry}: no delete control found -->\n` + found.html).slice(-400_000), "utf8"); }
+      return { ok: false, left: slots.length, reason: "没找到这一段的删除按钮，请在页面上删" };
+    }
+    await frame.locator("[data-jobos-del]").first().click({ timeout: 3000 });
+    await frame.locator("[data-jobos-del]").evaluateAll((els) => els.forEach((e) => e.removeAttribute("data-jobos-del"))).catch(() => {});
+    const gone = async () => (await entriesIn(section)) < slots.length;
+    const until = async (ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await gone().catch(() => false)) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
+    if (!(await until(1200))) {
+      // 「确定删除吗？」: the confirming button of whatever dialog is showing — its whole text is the word
+      const yes = page.locator("[role='dialog'], [class*='modal'], [class*='Modal'], [class*='dialog'], [class*='Dialog'], [class*='confirm'], [class*='popover'], [class*='layer']").locator("button, a, span, div").filter({ hasText: /^\s*(确定|确认|删除|是)\s*$/ }).last();
+      if (await yes.isVisible().catch(() => false)) await yes.click({ timeout: 3000 }).catch(() => {});
+    }
+    const ok = await until(4000);
+    if (ok) filledSignature = "";
+    return { ok, left: await entriesIn(section), reason: ok ? "" : "点了删除，但这一段还在，请在页面上看一眼" };
+  } finally { busy = false; }
+}
+
 /** What a control answers when it wants a day and the value stops at the month; and that month's first day. */
 const WANTS_DAY = /具体到日|具体哪一天/;
 const firstOf = (v: string) => { const m = /^(\d{4})\D{1,2}(\d{1,2})\D?$/.exec(v.trim()); return m ? `${m[1]}-${m[2].padStart(2, "0")}-01` : ""; };

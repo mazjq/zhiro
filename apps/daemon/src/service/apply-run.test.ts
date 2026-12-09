@@ -10,7 +10,7 @@ import { ingest } from "../data/index.js";
 import { upsertFact, listFacts } from "./profile.js";
 import { closeBrowser, activePage, readForm } from "./apply.js";
 import { planBlocks } from "./apply-blocks.js";
-import { startRun, currentRun, runActive, setField, stopRun, submittedNow, PARSE_WAIT } from "./apply-run.js";
+import { startRun, currentRun, runActive, setField, addFormEntry, removeEntry, stopRun, submittedNow, PARSE_WAIT } from "./apply-run.js";
 Object.assign(PARSE_WAIT, { step: 150, start: 0, most: 3000 }); // the test page parses nothing
 import type { Services } from "../services.js";
 
@@ -86,7 +86,8 @@ const ENTRY = (school = "") => `<div class="apply-fields-1 multi-1">
   <div class="apply-field-a"><div class="title-b">学校名称</div><input value="${school}"></div>
   <div class="apply-field-a"><div class="title-b">专业名称</div><input></div>
   <div class="apply-field-a"><div class="title-b">学历</div><select><option>请选择</option><option>本科</option><option>博士</option></select></div>
-  <div class="apply-field-a"><div class="title-b">就读时间</div><input placeholder="年"><input placeholder="月"><input placeholder="年"><input placeholder="月"></div></div>`;
+  <div class="apply-field-a"><div class="title-b">就读时间</div><input placeholder="年"><input placeholder="月"><input placeholder="年"><input placeholder="月"></div>
+  <span class="del" onclick="const e = this.closest('.apply-fields-1'); const d = document.createElement('div'); d.className = 'modal'; d.style.cssText = 'position:fixed;top:10px;left:10px;background:#fff'; d.innerHTML = '确定删除吗？<button>取消</button><button>确定</button>'; d.lastChild.onclick = () => { e.remove(); d.remove(); }; document.body.appendChild(d);">删除</span></div>`;
 const BLOCKS = `<!doctype html><meta charset="utf-8"><title>申请职位</title>
 <div class="blockTitle-x1">个人信息</div>
 ${["姓名", "邮箱", "手机号码", "政治面貌", "民族"].map((l) => `<div class="apply-field-a"><div class="title-b">${l}</div><input></div>`).join("")}
@@ -140,6 +141,11 @@ describe.skipIf(!CHROME)("多段经历 (milestone c)", () => {
     expect(currentRun()!.attention).toContainEqual(expect.objectContaining({ section: "获奖情况", kind: "和画像不同", detail: expect.stringContaining("按当月 1 日填的") }));
     const form = await readForm();
     expect(planBlocks(db, form.fields)).toEqual([]); // nothing left: a second pass adds nothing
+    // a section's entries, added and taken out by the assistant: the delete control inside that entry, its confirmation answered
+    expect(await addFormEntry(s, "教育背景")).toMatchObject({ ok: true, entries: 3 });
+    expect(await removeEntry(s, "教育背景", 2)).toMatchObject({ ok: true, left: 2 });
+    expect(await removeEntry(s, "实习经历", 0)).toMatchObject({ ok: false, reason: expect.stringContaining("没找到") }); // no delete control there: said, nothing clicked
+    await expect(removeEntry(s, "教育背景", 7)).rejects.toThrow(/没有第 7 段/);
     stopRun();
   }, 60_000);
 });
