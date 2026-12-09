@@ -94,6 +94,18 @@ describe("what the first real Moka form got wrong", () => {
     expect(month).toMatchObject({ status: "可填", proposed: "2001.03" });
   });
 
+  it("a card that names a company answers that company's form only, and comes before a general card there", async () => {
+    const d = db();
+    upsertFact(d, { kind: "basic", data: { field: "职业规划", value: "在示例汽车做底盘控制", company: "示例汽车" } }, "本人确认");
+    const ask = (company?: string) => mapFields(d, undefined, [{ ...field("职业规划", "textarea", { section: "求职意向" }), index: 0 }], undefined, company).then((m) => m[0]);
+    expect(await ask("示例汽车")).toMatchObject({ status: "可填", proposed: "在示例汽车做底盘控制" });
+    expect(await ask("北山机器人")).toMatchObject({ status: "由你填写", proposed: "", source: expect.stringContaining("示例汽车") });
+    expect(await ask()).toMatchObject({ status: "由你填写", proposed: "" });
+    upsertFact(d, { kind: "basic", data: { field: "职业规划", value: "做运动控制算法" } }, "本人确认");
+    expect((await ask("示例汽车")).proposed).toBe("在示例汽车做底盘控制");
+    expect((await ask("北山机器人")).proposed).toBe("做运动控制算法");
+  });
+
   it("matches English levels across their names", () => {
     expect(optionAliases("CET-6")).toEqual(expect.arrayContaining(["大学英语六级", "英语六级", "六级"]));
     expect(pickOption(["大学英语四级", "大学英语六级", "专业英语八级"], "CET-6")).toBe("大学英语六级");

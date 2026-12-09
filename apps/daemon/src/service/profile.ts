@@ -12,7 +12,8 @@ const norm = (s: string) => (s ?? "").normalize("NFKC").toLowerCase().replace(/[
  * the same paper seen in a resume and in its PDF lands on one card with two sources.
  */
 export const FACT_KINDS: Record<string, { label: string; required: string[]; key: (d: Data) => string }> = {
-  basic: { label: "基本信息", required: ["field", "value"], key: (d) => d.field },
+  // an answer written for one company (职业规划, 「为什么选择我司」) is its own card beside the general one and beside other companies'
+  basic: { label: "基本信息", required: ["field", "value"], key: (d) => d.field + (d.company ? "|" + d.company : "") },
   education: { label: "教育", required: ["school", "degree", "major"], key: (d) => d.school + "|" + d.degree },
   direction: { label: "方向关键词", required: ["keyword"], key: (d) => d.keyword },
   exclude: { label: "排除词", required: ["keyword"], key: (d) => d.keyword },

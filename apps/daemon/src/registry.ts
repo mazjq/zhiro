@@ -482,7 +482,7 @@ const handlers: { [N in ToolName]: Handler<N> } = {
   // ADR-032 ①: the application browser is the agent's to open and fill (直接做); the handler's own human-only check was a
   // leftover from before and contradicted it (an embedded Claude Code was refused, 2026-10-13). Submitting stays the person's act.
   "apply.open": (i, _a, s) => openBrowser(s.config.vault, i.url),
-  "apply.read": async (_i, _a, s) => { const form = await readForm(); return { ...form, fields: await mapFields(s.domain.db, s.llm, form.fields) }; },
+  "apply.read": async (_i, _a, s) => { const form = await readForm(); return { ...form, fields: await mapFields(s.domain.db, s.llm, form.fields, undefined, currentRun()?.company) }; },
   "apply.start": async (i, _a, s) => ({ run: await startRun(s, i.applicationId) }),
   "apply.status": () => ({ run: currentRun() }),
   "apply.platforms": (_i, _a, s) => listPlatforms(s.domain.db),
