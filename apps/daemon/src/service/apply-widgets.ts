@@ -379,18 +379,27 @@ async function beisenDate(page: Page, layer: Locator, value: string): Promise<st
   return "";
 }
 
-/** 籍贯 / 现居住地: search the last-level name, tick the one result that matches, confirm. */
+/** 籍贯 / 现居住地 / 期望工作城市: search the last-level name, tick the one result that matches, confirm. */
 async function beisenArea(page: Page, layer: Locator, value: string): Promise<string> {
   const levels = areaLevels(value);
   const last = bareArea(levels[levels.length - 1] ?? value);
+  const rows = page.locator(`${LAYER} .area-item-container`);
+  // the list of places is fetched when the box first opens; a search typed before it arrives finds nothing and is not
+  // run again when it does (「地区里搜不到」, 2026-12-08)
+  await waitFor(async () => (await rows.count()) > 0, 8000);
   await layer.locator("input[placeholder='搜索']").first().pressSequentially(last, { delay: 60 });
-  const items = page.locator(`${LAYER} .area-item-container`).filter({ has: page.locator(".area-text-label", { hasText: last }) });
+  const items = rows.filter({ has: page.locator(".area-text-label", { hasText: last }) });
   if (!(await waitFor(async () => (await items.count()) > 0, 4000))) { await page.keyboard.press("Escape").catch(() => {}); return "地区里搜不到"; }
+  let hit = items;
   if ((await items.count()) > 1) {
-    const exact = items.filter({ has: page.locator(".area-item-path", { hasText: bareArea(levels[0] ?? "") }) });
-    if ((await exact.count()) !== 1) { await page.keyboard.press("Escape").catch(() => {}); return "同名地区不止一个，没有替你选"; }
-    await exact.locator(".icon-container").first().click();
-  } else await items.first().locator(".icon-container").first().click();
+    // the search is by substring: 青岛 also finds 青岛经济技术开发区, as do 115 cities. The one row named exactly so is the place meant;
+    // rows that share the name (朝阳区) are told apart by the level above, when the profile gives one
+    const names = await items.evaluateAll((els) => els.map((e) => e.querySelector(".area-text-label")?.textContent ?? ""));
+    const same = names.flatMap((n, i) => (bareArea(n) === last ? [i] : []));
+    hit = same.length === 1 ? items.nth(same[0]) : items.filter({ has: page.locator(".area-item-path", { hasText: bareArea(levels[0] ?? "") }) });
+    if (same.length !== 1 && (levels.length < 2 || (await hit.count()) !== 1)) { await page.keyboard.press("Escape").catch(() => {}); return "同名地区不止一个，没有替你选"; }
+  }
+  await hit.first().locator(".icon-container").first().click();
   await layer.locator(".phoenix-button__content").filter({ hasText: /^\s*确定\s*$/ }).first().click(); // not 「确定投递」 elsewhere
   return "";
 }
