@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.4.0](https://github.com/mazjq/zhiro/compare/v0.3.0...v0.4.0) (2026-12-09)
+
+
+### Features
+
+* **apply:** 技能, 论文, 专利 and 语言 are filled an entry a record ([#106](https://github.com/mazjq/zhiro/issues/106)) ([e1e4a3c](https://github.com/mazjq/zhiro/commit/e1e4a3c1f196d898da8e689485088643867ab697))
+* **shortlist:** read the posts first, then choose by what they say (D-36) ([#95](https://github.com/mazjq/zhiro/issues/95)) ([1a27cae](https://github.com/mazjq/zhiro/commit/1a27cae40e289af7a46f6333c11075406bbb2660))
+* **shortlist:** the assistant records what the person says of a weekly card ([#115](https://github.com/mazjq/zhiro/issues/115)) ([c8c0874](https://github.com/mazjq/zhiro/commit/c8c08741e77328c847a230e3a10879d969359cf6))
+
+
+### Bug Fixes
+
+* **apply:** a link that opens a not-found page is said to be one ([#109](https://github.com/mazjq/zhiro/issues/109)) ([28175a4](https://github.com/mazjq/zhiro/commit/28175a40d8bc672eb0d749f09ff7c45d3f82874c))
+* **apply:** a post's link is its own page, not its batch's one link ([#99](https://github.com/mazjq/zhiro/issues/99)) ([31c50c3](https://github.com/mazjq/zhiro/commit/31c50c329243d556e476aa3f1cb97d3b62163cc9))
+* **apply:** seven things a real application ran into ([#94](https://github.com/mazjq/zhiro/issues/94)) ([b64f54f](https://github.com/mazjq/zhiro/commit/b64f54fc7ab956e6d87fd9f9bf7bca2f2307b873))
+* **apply:** what a second live form found ([#98](https://github.com/mazjq/zhiro/issues/98)) ([02725d9](https://github.com/mazjq/zhiro/commit/02725d9e50c67ad7c8c7e39860d5e953e473d0cd))
+* **apply:** 北森's 2022 form — groups and entries, the résumé input, picks read back, school suggestions ([#103](https://github.com/mazjq/zhiro/issues/103)) ([576a63d](https://github.com/mazjq/zhiro/commit/576a63d5dcc34d9c661b376cc5502378b375d1d0))
+* **apply:** 北森's area box — wait for its list, take the row named exactly so ([#118](https://github.com/mazjq/zhiro/issues/118)) ([20deed8](https://github.com/mazjq/zhiro/commit/20deed8b28f1055bc35478d5220699f3e3f85677))
+* **brief:** the line about subscriptions not read counts subscriptions, and is not said every morning ([#107](https://github.com/mazjq/zhiro/issues/107)) ([b00c5aa](https://github.com/mazjq/zhiro/commit/b00c5aa0bf646e14ba63e21731643dd9dee790f7))
+* **dayee:** a post's link follows the front end of the address subscribed ([#102](https://github.com/mazjq/zhiro/issues/102)) ([98ba722](https://github.com/mazjq/zhiro/commit/98ba7224fde5f74caa650c07964acc5db09d8d8d))
+* **moka:** a tenant whose list carries no description is asked for each post once ([#111](https://github.com/mazjq/zhiro/issues/111)) ([6bd1805](https://github.com/mazjq/zhiro/commit/6bd180562cf204185a41e0f083a222af9ffb6b69))
+* **notify:** a press Feishu refuses for want of allowance is said, not asked for again ([#113](https://github.com/mazjq/zhiro/issues/113)) ([14a1fd4](https://github.com/mazjq/zhiro/commit/14a1fd451d840a6c0f39d5a24a936ee990022bb3))
+* **pdf:** read PDFs in process, not with programs the installer does not bring ([#114](https://github.com/mazjq/zhiro/issues/114)) ([a149981](https://github.com/mazjq/zhiro/commit/a1499814aa352736b2e2281875003bf0f6eaf873))
+* **readers:** a failure names what can be done about it; a machine off the network is not a site that is down ([#110](https://github.com/mazjq/zhiro/issues/110)) ([92bd01c](https://github.com/mazjq/zhiro/commit/92bd01ce5534acc1bbb49a055c381bb953d9d184))
+* **shortlist:** one card a company in the first-city row ([#101](https://github.com/mazjq/zhiro/issues/101)) ([2eb159a](https://github.com/mazjq/zhiro/commit/2eb159aabe87c8b1006d419d6a8eeef24d56ba1f))
+* **shortlist:** the first city is always read; its posts open for longer get a row of their own ([#100](https://github.com/mazjq/zhiro/issues/100)) ([347fa5a](https://github.com/mazjq/zhiro/commit/347fa5a7eea32b21bbd4413d4d91759d497b1c48))
+* **sources:** a portal read whole is the subscription of a link to one of its projects ([#108](https://github.com/mazjq/zhiro/issues/108)) ([caedeea](https://github.com/mazjq/zhiro/commit/caedeea2566d079839bd5848e03e84b60eac304d))
+* **sources:** one 国聘 subscription a company, not one a post ([#112](https://github.com/mazjq/zhiro/issues/112)) ([b53ba0c](https://github.com/mazjq/zhiro/commit/b53ba0c38567972c7a8bafdd4e4e4326695fb469))
+
 ## [0.3.0](https://github.com/mazjq/zhiro/compare/v0.2.1...v0.3.0) (2026-11-16)
 
 
