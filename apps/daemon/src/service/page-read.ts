@@ -7,7 +7,7 @@ import { DomainError } from "./domain.js";
 import { httpContext, publicUrl, assertPublic } from "../data/index.js";
 import { articleText } from "./extract.js";
 import { readerPage } from "./apply.js";
-import { currentRun } from "./apply-run.js";
+import { runActive } from "./apply-run.js";
 import { siteLinks } from "../data/index.js";
 
 /**
@@ -157,7 +157,8 @@ export async function readPage(s: Services, input: PageReadInput): Promise<PageR
   const budget = s.config.pages?.dailyBudget ?? 300; // a safety cap, not a cost: a ten-item research turn alone reads 50–90 pages
   const used = (db.prepare("select count(*) n from page_read where via = 'browser' and created_at >= datetime(date('now', 'localtime'), 'utc')").get() as { n: number }).n;
   if (used >= budget) throw new DomainError("BUDGET", `今天用浏览器读页已达 ${budget} 页（config.pages.dailyBudget）`);
-  if (currentRun()) return finish({ url, finalUrl: url, title: "", status: "busy", via: "browser", text: "", links: [], tables: [], next: null }, false);
+  // only while it runs: the last run is kept as a record, and every read after any application answered busy (2026-12-09)
+  if (runActive()) return finish({ url, finalUrl: url, title: "", status: "busy", via: "browser", text: "", links: [], tables: [], next: null }, false);
   // a site that hangs (国家管网's root took >3 minutes to fail, 2026-10-02) must not hold a slot or the caller: one hard cap per read
   return perOrigin(new URL(url).origin, () => Promise.race([
     browserRead(s, url, input, finish),

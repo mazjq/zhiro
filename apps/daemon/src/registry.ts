@@ -47,7 +47,7 @@ import { mergeEvidence, resolveMergeProposals, dropOrphanCampaigns } from "./ser
 import { resolveFor, recordFact, setOverride, campaignClosesAt as campaignClosesAtOf } from "./service/deadlines.js";
 import { deadlineBoard } from "./service/pool.js";
 import { exploreCandidates } from "./service/explore.js";
-import { startRun, stopRun, pauseRun, currentRun } from "./service/apply-run.js";
+import { startRun, stopRun, pauseRun, currentRun, runActive } from "./service/apply-run.js";
 import { profileGaps } from "./service/gaps.js";
 import { FACT_KINDS } from "./service/profile.js";
 
@@ -592,7 +592,7 @@ const handlers: { [N in ToolName]: Handler<N> } = {
     humanOnly(a);
     if (!i.to.trim()) { cancelMove(s.config.vault); return { pending: null }; }
     // said early and kindly; what actually keeps the copy honest is the file-by-file comparison at the next start
-    if (currentRun() && !["已投递", "已停止", "结果待核实"].includes(currentRun()!.state)) throw new ToolError("BUSY", "有一份网申正在填：填完或停掉再搬");
+    if (runActive()) throw new ToolError("BUSY", "有一份网申正在填：填完或停掉再搬");
     if ((s.domain.db.prepare("select count(*) as n from agent_run where status = 'running'").get() as any).n) throw new ToolError("BUSY", "有调研还在跑：等它跑完再搬");
     try { return { pending: requestMove(s.config.vault, i.to.trim()).to }; } catch (e) { throw coded(e); }
   },

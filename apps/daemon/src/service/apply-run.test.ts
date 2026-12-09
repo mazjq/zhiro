@@ -10,7 +10,7 @@ import { ingest } from "../data/index.js";
 import { upsertFact, listFacts } from "./profile.js";
 import { closeBrowser, activePage, readForm } from "./apply.js";
 import { planBlocks } from "./apply-blocks.js";
-import { startRun, currentRun, stopRun, submittedNow, PARSE_WAIT } from "./apply-run.js";
+import { startRun, currentRun, runActive, stopRun, submittedNow, PARSE_WAIT } from "./apply-run.js";
 Object.assign(PARSE_WAIT, { step: 150, start: 0, most: 3000 }); // the test page parses nothing
 import type { Services } from "../services.js";
 
@@ -57,6 +57,7 @@ describe.skipIf(!CHROME)("开始网申 (ADR-024)", () => {
     expect(values).toEqual({ inputs: ["李示例", "old@example.com", "13800000000", "", "", ""], degree: "博士研究生", files: [1, 0] });
     const run = currentRun()!;
     expect(run.filled).toBe(3);
+    expect(runActive()).toBe(true); // waiting for the person: the browser is theirs
     expect(run.resume).toBe("通用版");
     expect(run.attention).toEqual([expect.objectContaining({ label: "邮箱", kind: "和画像不同" })]);
 
@@ -68,6 +69,7 @@ describe.skipIf(!CHROME)("开始网申 (ADR-024)", () => {
     await page.locator("button").click();
     await until(() => currentRun()?.state === "已投递");
     expect(domain.getApplication(app.id)).toMatchObject({ state: "submitted", resumeLabel: "通用版" });
+    expect(runActive()).toBe(false); // over: kept as a record, and page.read may use the browser again
     expect(currentRun()!.learned).toEqual(["政治面貌", "为什么选择我司"]);
     const basics = listFacts(db).items.filter((f) => f.kind === "basic").map((f) => `${f.data.field}=${f.data.value}${f.data.company ? `@${f.data.company}` : ""}`);
     expect(basics).toContain("政治面貌=中共党员");

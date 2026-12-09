@@ -170,6 +170,8 @@ export function submittedNow(text: string, textAtFill: string, fields: { label: 
 }
 
 export const currentRun = (): Run | null => run;
+/** A run that still has the browser: being filled, or waiting for the person to submit. One that is over stays as a record only. */
+export const runActive = (): boolean => !!run && !["已投递", "已停止", "结果待核实"].includes(run.state);
 
 function set(s: Services, patch: Partial<Run>) {
   if (!run) return;
@@ -195,7 +197,7 @@ export async function startRun(s: Services, applicationId: string, opts: { tickM
   lastForm = []; ours = new Map(); filledSignature = ""; fillText = ""; lastText = ""; uploaded = false; gone = 0; beforeUpload = null; traces = []; shortened.clear(); hunts = 0; foundAs = "";
   await openBrowser(s.config.vault, url, { headless: opts.headless });
   const every = opts.tickMs ?? 2000;
-  const loop = () => { timer = setTimeout(async () => { if (!busy) { busy = true; try { await tick(s); } catch (e: any) { set(s, { state: "待你操作", reason: `出错了：${String(e?.message ?? e).split("\n")[0]}` }); } finally { busy = false; } } if (run && !["已投递", "已停止", "结果待核实"].includes(run.state)) loop(); }, every); };
+  const loop = () => { timer = setTimeout(async () => { if (!busy) { busy = true; try { await tick(s); } catch (e: any) { set(s, { state: "待你操作", reason: `出错了：${String(e?.message ?? e).split("\n")[0]}` }); } finally { busy = false; } } if (runActive()) loop(); }, every); };
   loop();
   return run;
 }

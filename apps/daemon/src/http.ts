@@ -10,7 +10,7 @@ import { createMcpServer } from "./mcp/server.js";
 import type { ChatHub } from "./agent/backend.js";
 import type { Auth, Principal } from "./auth.js";
 import { bus, emit, emitToolDone } from "./events.js";
-import { currentRun } from "./service/apply-run.js";
+import { runActive } from "./service/apply-run.js";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
@@ -64,7 +64,7 @@ export function createApp(s: Services, auth: Auth, chat: ChatHub) {
   app.use("*", cors({ origin: (o) => (o && /^(https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?|tauri:\/\/localhost|http:\/\/tauri\.localhost)$/.test(o) ? o : ""), allowHeaders: ["content-type", "authorization", "x-jobos-actor", "x-jobos-client"], credentials: true }));
 
   // instanceId / vault: so the desktop can tell this daemon from another one on the same port with a different data directory
-  app.get("/health", (c) => c.json({ ok: true, name: "jobos-daemon", version: VERSION, instanceId: INSTANCE_ID, vault: vaultFingerprint(s.config.vault), pid: process.pid, applyRunning: !!currentRun()?.state && !["已投递", "已停止", "结果待核实"].includes(currentRun()!.state), keyFile: join(s.config.vault, "config", ".daemon-token") }));
+  app.get("/health", (c) => c.json({ ok: true, name: "jobos-daemon", version: VERSION, instanceId: INSTANCE_ID, vault: vaultFingerprint(s.config.vault), pid: process.pid, applyRunning: runActive(), keyFile: join(s.config.vault, "config", ".daemon-token") }));
 
   // the credential: `Authorization: Bearer <key>`, or `x-jobos-key: <key>` for a client that strips Authorization headers
   // from its config (WorkBuddy does, seen 2026-10-13) — same key, same rules

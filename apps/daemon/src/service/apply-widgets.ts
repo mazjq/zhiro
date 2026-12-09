@@ -27,7 +27,9 @@ export function optionAliases(value: string): string[] {
   const cet = v.match(/^(?:cet|大学英语)\s*[-－]?\s*([46四六])\s*级?$/i) ?? v.match(/^(?:英语)?([46四六])级$/);
   if (cet) { const n = /[4四]/.test(cet[1]) ? "四" : "六", d = n === "四" ? "4" : "6"; return [v, `大学英语${n}级`, `英语${n}级`, `${n}级`, `CET-${d}`, `CET${d}`, `CET ${d}`]; }
   if (/^(tem|专业英语)\s*[-－]?\s*([48四八])/i.test(v)) { const n = /[4四]/.test(v.replace(/^\D*/, "")) ? "四" : "八"; return [v, `专业英语${n}级`, `英语专业${n}级`, `TEM-${n === "四" ? 4 : 8}`]; }
-  return [v];
+  // a level or a degree under the other name a form gives it: 省级 is offered as 省部级, 本科 as 学士 where the box asks 学位
+  const same = [["省级", "省部级"], ["本科", "学士"]].find((p) => p.includes(v));
+  return same ? [v, ...same.filter((x) => x !== v)] : [v];
 }
 
 /** The texts an option for this value may carry: "9" / "09" / "9月" / "09月" for a month, the value and its aliases otherwise. */
