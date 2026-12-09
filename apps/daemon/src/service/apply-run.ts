@@ -526,7 +526,8 @@ export async function setField(s: Services, local: number, value: string, frame 
 }
 
 /** The entries a repeated section has now. */
-const entriesIn = async (section: string) => slotsOf((await readForm()).fields).filter((x) => x.section === section).length;
+const entryNos = (fields: FormField[], section: string) => [...new Set(fields.filter((f) => f.section === section && (f.entry ?? -1) >= 0).map((f) => f.entry!))];
+const entriesIn = async (section: string) => entryNos((await readForm()).fields, section).length;
 
 /**
  * One more entry in a repeated section (教育经历, 获奖情况 …), for the assistant to fill with apply.set.
@@ -558,9 +559,11 @@ export async function removeEntry(s: Services, section: string, entry: number): 
   busy = true;
   try {
     const page = await activePage();
-    const slots = slotsOf((await readForm()).fields).filter((x) => x.section === section);
-    const slot = slots.find((x) => x.entry === entry);
-    if (!slot) throw new NotFound(`「${section}」里没有第 ${entry} 段（先用 apply.read 再读一次；段号从 0 起）`);
+    // any section that repeats, also one the run does not fill itself (工作经历, 培训经历)
+    const fields = (await readForm()).fields;
+    const slots = entryNos(fields, section);
+    const slot = { fields: fields.filter((f) => f.section === section && f.entry === entry && f.type !== "file") };
+    if (!slot.fields.length) throw new NotFound(`「${section}」里没有第 ${entry} 段（先用 apply.read 再读一次；段号从 0 起）`);
     const frame = frameOf(page, slot.fields[0]);
     const found = await frame.locator("body").evaluate((_b, locals) => {
       const mine = new Set(locals.map(String));

@@ -96,6 +96,8 @@ ${["姓名", "邮箱", "手机号码", "政治面貌", "民族"].map((l) => `<di
   <div class="apply-field-a"><div class="title-b">公司名称</div><input></div><div class="apply-field-a"><div class="title-b">职位名称</div><input></div>
   <div class="apply-field-a"><div class="title-b">起止时间</div><input placeholder="年"><input placeholder="月"><input placeholder="年"><input placeholder="月"></div>
   <div class="apply-field-a"><div class="title-b">工作职责</div><textarea></textarea></div></div></div>
+<div class="apply-block-1" id="train"><div class="blockTitle-1">培训经历</div><div class="apply-fields-1 multi-1">
+  <div class="apply-field-a"><div class="title-b">培训机构</div><input></div><span class="del" onclick="this.closest('.apply-fields-1').remove()">删除</span></div></div>
 <div class="apply-block-1" id="award"><div class="blockTitle-1">获奖情况 <span class="add"><span>添加</span></span></div><div class="apply-fields-1 multi-1">
   <div class="apply-field-a"><div class="title-b">奖项名称</div><input></div><div class="apply-field-a"><div class="title-b">获奖时间</div><input type="date"></div></div></div>
 <script>
@@ -144,6 +146,7 @@ describe.skipIf(!CHROME)("多段经历 (milestone c)", () => {
     // a section's entries, added and taken out by the assistant: the delete control inside that entry, its confirmation answered
     expect(await addFormEntry(s, "教育背景")).toMatchObject({ ok: true, entries: 3 });
     expect(await removeEntry(s, "教育背景", 2)).toMatchObject({ ok: true, left: 2 });
+    expect(await removeEntry(s, "培训经历", 0)).toMatchObject({ ok: true, left: 0 }); // a section the run itself does not fill
     expect(await removeEntry(s, "实习经历", 0)).toMatchObject({ ok: false, reason: expect.stringContaining("没找到") }); // no delete control there: said, nothing clicked
     await expect(removeEntry(s, "教育背景", 7)).rejects.toThrow(/没有第 7 段/);
     stopRun();

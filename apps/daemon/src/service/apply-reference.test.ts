@@ -118,6 +118,7 @@ describe("what the first real Moka form got wrong", () => {
     expect(pickOption(["请选择", "硕士研究生", "博士研究生"], "博士")).toBe("博士研究生");
     expect(pickOption(["国家级", "省部级", "校级"], "省级")).toBe("省部级");
     expect(pickOption(["学士", "硕士", "博士"], "本科")).toBe("学士");
+    expect(["省级", "省部级", "校级"].map((v) => pickOption(["班组级", "院校级", "县市级", "省区级", "国家级", "国际级"], v))).toEqual(["省区级", "省区级", "院校级"]);
     expect(pickOption(["专科", "本科", "硕士"], "本科")).toBe("本科");
     const d = db();
     upsertFact(d, { kind: "basic", data: { field: "政治面貌", value: "党员" } }, "本人确认");

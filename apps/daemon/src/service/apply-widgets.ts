@@ -27,8 +27,8 @@ export function optionAliases(value: string): string[] {
   const cet = v.match(/^(?:cet|大学英语)\s*[-－]?\s*([46四六])\s*级?$/i) ?? v.match(/^(?:英语)?([46四六])级$/);
   if (cet) { const n = /[4四]/.test(cet[1]) ? "四" : "六", d = n === "四" ? "4" : "6"; return [v, `大学英语${n}级`, `英语${n}级`, `${n}级`, `CET-${d}`, `CET${d}`, `CET ${d}`]; }
   if (/^(tem|专业英语)\s*[-－]?\s*([48四八])/i.test(v)) { const n = /[4四]/.test(v.replace(/^\D*/, "")) ? "四" : "八"; return [v, `专业英语${n}级`, `英语专业${n}级`, `TEM-${n === "四" ? 4 : 8}`]; }
-  // a level or a degree under the other name a form gives it: 省级 is offered as 省部级, 本科 as 学士 where the box asks 学位
-  const same = [["省级", "省部级"], ["本科", "学士"]].find((p) => p.includes(v));
+  // a level or a degree under the other name a form gives it: 省级 is offered as 省部级 or 省区级, 本科 as 学士 where the box asks 学位
+  const same = [["省级", "省部级", "省区级"], ["本科", "学士"]].find((p) => p.includes(v));
   return same ? [v, ...same.filter((x) => x !== v)] : [v];
 }
 
@@ -310,7 +310,7 @@ export async function optionsOf(page: Page, el: Locator): Promise<string[]> {
   const own = (await familyOf(el)) === "beisen" && (await beisenBox.count()) > 0;
   if (own) await closeLayers(page);
   await press(own ? beisenBox : el);
-  const rows = page.locator(`${LAYER} .phoenix-selectList__listItem, [class*='Select-menu'] [class*='item'], .ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option, .el-select-dropdown__item, .atsx-select-dropdown [role='option'], [role='option']`);
+  const rows = page.locator(`${ROWS}, [class*='Select-menu'] [class*='item'], .ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option, .el-select-dropdown__item, .atsx-select-dropdown [role='option'], [role='option']`);
   const read = () => rows.evaluateAll((els) => [...new Set(els.filter((e) => (e as HTMLElement).getBoundingClientRect().height > 0).map((e) => (e.textContent ?? "").trim()).filter(Boolean))]);
   await waitFor(async () => (await read()).length > 0, 2500);
   const out = await read().catch(() => [] as string[]);
@@ -322,6 +322,9 @@ export async function optionsOf(page: Page, el: Locator): Promise<string[]> {
 // ---------- 北森 (phoenix)
 
 const LAYER = ".common-unmodeled-layer";
+// a select's rows: the plain list, and the one with a search box that longer lists get (民族, 获奖级别, 到岗时间 on a
+// live form, 2026-12-09: every pick there answered 「没有…这个选项」). Read from the site's script: li.<block>__item.
+const ROWS = ".phoenix-selectList__listItem, .phoenix-single-select-list__item";
 
 /**
  * Close whatever pop-up the control before left open. A calendar refused for want of a day does not close on Escape:
@@ -380,7 +383,7 @@ async function beisen(page: Page, el: Locator, value: string, monthBox: boolean)
   // what opened decides how to choose — once it has drawn something to choose from (a list read before its rows were
   // there had no option at all)
   const CAL = ".phoenix-date-picker__wrap, [class*='phoenix-calendar']";
-  await waitFor(async () => (await layer.locator(`.area-selector-container, ${CAL}, .phoenix-selectList__listItem`).count()) > 0, 2500);
+  await waitFor(async () => (await layer.locator(`.area-selector-container, ${CAL}`).count()) + (await page.locator(ROWS).count()) > 0, 2500);
   if (await layer.locator(".area-selector-container").count()) return beisenArea(page, layer, value);
   if (await layer.locator(CAL).count()) {
     const r = await beisenDate(page, layer, value);
@@ -391,10 +394,15 @@ async function beisen(page: Page, el: Locator, value: string, monthBox: boolean)
     const now = await shown(), got = now.replace(/\D/g, "");
     return !got || got.startsWith(d.y + d.m + (got.length >= 8 ? d.d : "")) ? "" : `页面上选成了「${now}」，不是「${value}」，请在页面上改`;
   }
-  const r = await pick(page, layer, ".phoenix-selectList__listItem", variants(value, monthBox), !monthBox);
+  // the rows are in the layer; where this list is drawn elsewhere, wherever they are on the page
+  const r = await pick(page, (await layer.locator(ROWS).count()) ? layer : page.locator("body"), ROWS, variants(value, monthBox), !monthBox);
   if (r !== "") { await page.keyboard.press("Escape").catch(() => {}); return r ?? `没有「${value}」这个选项`; }
   return (await waitFor(async () => (await shown()).includes(value) || variants(value, monthBox).map(norm).includes(norm(await shown())), 2000)) ? "" : "选了但页面没有显示";
 }
+
+// the years of the decade on show. The panel also holds the year before it and the year after, greyed: a click there
+// turns the page and selects nothing (2019 from the 2020s: 「日历里没选上月份」, 2026-12-09)
+const YEARS = ":not([class*='last-decade']):not([class*='next-decade']) > .phoenix-calendar-year-panel-year";
 
 async function beisenDate(page: Page, layer: Locator, value: string): Promise<string> {
   const m = value.match(/(\d{4})\D{0,2}(\d{1,2})?(?:\D{0,2}(\d{1,2}))?/);
@@ -404,8 +412,8 @@ async function beisenDate(page: Page, layer: Locator, value: string): Promise<st
   if (full && !day) { await page.keyboard.press("Escape").catch(() => {}); return "这里要具体到日，画像里只有年月"; }
   await layer.locator(full ? ".phoenix-calendar-year-select" : ".phoenix-calendar-month-panel-year-select").first().click();
   for (let i = 0; i < 15; i++) {
-    if ((await pick(page, layer, ".phoenix-calendar-year-panel-year, .phoenix-calendar-year-panel-cell", [year], false)) === "") break;
-    const years = (await layer.locator(".phoenix-calendar-year-panel-year, .phoenix-calendar-year-panel-cell").allTextContents()).map((t) => Number(t.trim())).filter(Boolean);
+    if ((await pick(page, layer, YEARS, [year], false)) === "") break;
+    const years = (await layer.locator(YEARS).allTextContents()).map((t) => Number(t.trim())).filter(Boolean);
     if (!years.length || i === 14) { await page.keyboard.press("Escape").catch(() => {}); return "日历里翻不到这一年"; }
     await layer.locator(Number(year) < Math.min(...years) ? "[class*='prev-decade-btn']" : "[class*='next-decade-btn']").first().click({ timeout: 3000 });
   }
