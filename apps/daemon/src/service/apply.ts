@@ -104,7 +104,7 @@ const READ_FORM = () => {
   const LABEL = ".form-item__text, .ant-form-item-label, .el-form-item__label, .arco-form-item-label, [class^='title-'], [class*=' title-'], [class*='field-title'], [class*='fieldTitle'], [class*='label'], [class*='Label'], label";
   // the field wrapper, skipping the inner "control" / "content" boxes whose class names also contain form-item
   // (Ant Design .ant-form-item-control, Element .el-form-item__content)
-  const itemOf = (el: Element): Element | null => { let it = el.closest(ITEM); while (it && /(form-item-control|form-item__content|FormItem-control)/i.test(it.className?.toString() ?? "")) it = it.parentElement?.closest(ITEM) ?? null; return it; };
+  const itemOf = (el: Element): Element | null => { let it = el.closest(ITEM); while (it && /(form-item-control|form-item__content|form-item__control|FormItem-control)/i.test(it.className?.toString() ?? "")) it = it.parentElement?.closest(ITEM) ?? null; return it; };
   // option and button words ("是" / "否" / "无" / "请选择") are never a field's caption; kept in step with OPTION_WORD below
   const OPTION_WORD = /^(无|否|是|有|没有|请选择|选择|男|女|确定|取消|添加|删除)$/;
   const SECTION = ".createFormSection-title,h1,h2,h3,h4,h5,legend,[class*='blockTitle'],[class*='block-title'],[class*='section-title'],[class*='sectionTitle'],[class*='group-title'],[class*='groupTitle'],[class*='module-title']";

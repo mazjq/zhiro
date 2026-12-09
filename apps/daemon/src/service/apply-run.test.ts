@@ -92,6 +92,8 @@ ${["姓名", "邮箱", "手机号码", "政治面貌", "民族"].map((l) => `<di
   <div class="apply-field-a"><div class="title-b">公司名称</div><input></div><div class="apply-field-a"><div class="title-b">职位名称</div><input></div>
   <div class="apply-field-a"><div class="title-b">起止时间</div><input placeholder="年"><input placeholder="月"><input placeholder="年"><input placeholder="月"></div>
   <div class="apply-field-a"><div class="title-b">工作职责</div><textarea></textarea></div></div></div>
+<div class="apply-block-1" id="award"><div class="blockTitle-1">获奖情况 <span class="add"><span>添加</span></span></div><div class="apply-fields-1 multi-1">
+  <div class="apply-field-a"><div class="title-b">奖项名称</div><input></div><div class="apply-field-a"><div class="title-b">获奖时间</div><input type="date"></div></div></div>
 <script>
 document.querySelector("#edu .add").onclick = () => { const d = document.createElement("div"); d.innerHTML = ${JSON.stringify(ENTRY())}; document.querySelector("#edu").appendChild(d.firstElementChild); };
 document.querySelector("#intern .add").onclick = () => { throw new Error("nothing to add here"); };
@@ -110,6 +112,7 @@ describe.skipIf(!CHROME)("多段经历 (milestone c)", () => {
     upsertFact(db, { kind: "education", data: { school: "示例学院", degree: "本科", major: "自动化", period: "2017.09—2021.06" } }, "本人确认");
     upsertFact(db, { kind: "experience", data: { org: "示例科技", role: "算法实习生", period: "2024.07-2024.09", summary: "控制算法实习" } }, "本人确认");
     upsertFact(db, { kind: "experience", data: { org: "校团委", role: "助管", period: "2020.9-2022.6" } }, "本人确认"); // not an internship
+    upsertFact(db, { kind: "award", data: { title: "示例杯控制竞赛一等奖", year: "2019", period: "2019.08—2019.08" } }, "本人确认");
     ingest(domain, vault, "moka", "demo", [{ externalId: "1", url: "https://example.com/j", title: "控制算法工程师", company: "示例汽车", locations: [], publisher: "示例汽车", grade: "官方", isOriginal: true, confidence: 1 } as any]);
     const app = domain.createApplication((db.prepare("select id from position").get() as any).id);
     const html = join(vault, "form.html"); writeFileSync(html, BLOCKS, "utf8");
@@ -121,6 +124,9 @@ describe.skipIf(!CHROME)("多段经历 (milestone c)", () => {
     expect(entries).toEqual(["示例学院||请选择||||", "示例大学|控制科学与工程|博士|2021|09|2027|06"]);
     const intern = await page.evaluate(() => Array.from(document.querySelectorAll("#intern input, #intern textarea")).map((i) => (i as HTMLInputElement).value));
     expect(intern).toEqual(["示例科技", "算法实习生", "2024", "07", "2024", "09", "控制算法实习"]);
+    // an award kept to the month, on a calendar of days: its first day, and the report says so
+    expect(await page.evaluate(() => Array.from(document.querySelectorAll("#award input")).map((i) => (i as HTMLInputElement).value))).toEqual(["示例杯控制竞赛一等奖", "2019-08-01"]);
+    expect(currentRun()!.attention).toContainEqual(expect.objectContaining({ section: "获奖情况", kind: "和画像不同", detail: expect.stringContaining("按当月 1 日填的") }));
     const form = await readForm();
     expect(planBlocks(db, form.fields)).toEqual([]); // nothing left: a second pass adds nothing
     stopRun();

@@ -87,7 +87,7 @@ const BEISEN22 = `<!doctype html><meta charset="utf-8"><div class="sc-a1">
 <div class="sc-w1"><div class="sc-y1" id="g4">家庭成员</div><div class="sc-x1" id="family"></div></div>
 </div>
 <script>
-const item = (label, control) => '<div class="form-item form-item--phoenix"><div class="form-item__title form-item__title--right"><label class="form-item__text">' + label + '</label></div><div class="form-item__control">' + control + '</div></div>';
+const item = (label, control) => '<div class="form-item form-item--phoenix"><div class="form-item__title form-item__title--right">' + (label === "姓名" ? '<a class="form-item__required"><i class="icon-cus-bitian">*</i></a>' : "") + '<label class="form-item__text">' + label + '</label></div><div class="form-item__control">' + control + '</div></div>';
 const text = '<div class="phoenix-input"><input class="phoenix-input__input" type="text" placeholder="请输入"></div>';
 const select = '<div class="phoenix-unmodeled-layer block"><div class="phoenix-select phoenix-select--editable"><div class="phoenix-select__placeHolder">请选择</div><ul class="phoenix-select__content"><li class="phoenix-select__inputWrapper"><input class="phoenix-select__input" value=""></li></ul></div></div>';
 const school = '<div class="phoenix-auto-complete-container"><div class="phoenix-unmodeled-layer">' + text + '</div></div>';
@@ -165,6 +165,8 @@ describe.skipIf(!CHROME)("platform replicas", { retry: process.env.CI ? 2 : 0 },
     let form = await readForm();
     expect(form.fields.map((f) => [f.section, f.label, f.type, f.entry])).toEqual([["上传简历", "", "file", -1], ["个人信息", "姓名", "text", 0], ["个人信息", "照片", "file", 0], ["个人信息", "政治面貌", "dropdown", 0],
       ["教育经历", "学校名称", "dropdown", 0], ["教育经历", "学历", "dropdown", 0], ["家庭成员", "姓名", "text", 0], ["家庭成员", "关系", "text", 0], ["家庭成员", "职务", "text", 0]]);
+    // the required mark sits in the item's title, beside the caption: read for the box under it, and for no other
+    expect(form.fields.filter((f) => f.required).map((f) => [f.section, f.label])).toEqual([["个人信息", "姓名"], ["家庭成员", "姓名"]]);
     // the résumé goes into the uncaptioned input under 「上传简历」 — also when no heading had been read
     const files = form.fields.filter((f) => f.type === "file");
     expect(resumeInput(files)).toBe(files[0]);

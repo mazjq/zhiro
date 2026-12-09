@@ -332,10 +332,9 @@ async function tick(s: Services): Promise<void> {
     const autoMonth = f.placeholder === "月" && wroteYear === `${f.section}|${f.label}`;
     if (cur && (cur.disabled || (!EMPTY.test(cur.value) && !autoMonth))) continue; // filled or locked by the site meanwhile: not ours
     let why = await write(page, f).catch((e) => String(e?.message ?? e).split("\n")[0]);
-    // 「最快可到岗时间」 on a calendar of days: the profile says the month, and its first day is what that means. No other
-    // date is guessed a day for.
-    const ym = /^(\d{4})\D{1,2}(\d{1,2})\D?$/.exec(f.proposed.trim());
-    if (why.startsWith("这里要选到具体哪一天") && /到岗|入职/.test(f.label) && ym) why = await write(page, { ...f, proposed: `${ym[1]}-${ym[2].padStart(2, "0")}-01` }).catch((e) => String(e?.message ?? e).split("\n")[0]);
+    // 「最快可到岗时间」 on a calendar of days: the profile says the month, and its first day is what that means. The
+    // only other date given a day is an award's (fillBlocks); a birthday never is.
+    if (WANTS_DAY.test(why) && /到岗|入职/.test(f.label) && firstOf(f.proposed)) why = await write(page, { ...f, proposed: firstOf(f.proposed) }).catch((e) => String(e?.message ?? e).split("\n")[0]);
     wroteYear = !why && f.placeholder === "年" ? `${f.section}|${f.label}` : "";
     if (why) { attention.push({ section: f.section, label: f.label, kind: "没填上", detail: why }); await keepDom(s, page, f, why); } else { filled++; ours.set(keyOf(f), f.proposed); }
     if (!why && shortened.has(keyOf(f))) attention.push({ section: f.section, label: f.label, kind: "和画像不同", detail: `这一栏最多 ${shortened.get(keyOf(f))} 字，已按句截短，请看一眼` });
@@ -450,7 +449,13 @@ async function fillBlocks(s: Services, page: Page, attention: Attention[]): Prom
       if (!v) continue;
       // N3: a control that already shows something else (a select's default 「本科」 in the PhD's entry) is left alone but reported
       if (!EMPTY.test(f.value.trim())) { if (f.value.trim().normalize("NFKC") !== v.normalize("NFKC")) attention.push({ section: f.section, label: `${next.name} · ${f.label}`, kind: "和画像不同", detail: `表单里是「${f.value.trim()}」，画像里是「${v}」` }); continue; }
-      const why = await write(page, { ...f, proposed: v, factKey: "", source: "", status: "可填", how: "" }).catch((e) => String(e?.message ?? e).split("\n")[0]);
+      let why = await write(page, { ...f, proposed: v, factKey: "", source: "", status: "可填", how: "" }).catch((e) => String(e?.message ?? e).split("\n")[0]);
+      // an award is kept to the month; a calendar of days gets its first day, and the report says so (fourteen awards
+      // were left without a date on one form, 2026-12-09)
+      if (next.kind === "award" && WANTS_DAY.test(why) && firstOf(v)) {
+        why = await write(page, { ...f, proposed: firstOf(v), factKey: "", source: "", status: "可填", how: "" }).catch((e) => String(e?.message ?? e).split("\n")[0]);
+        if (!why) attention.push({ section: f.section, label: `${next.name} · ${f.label}`, kind: "和画像不同", detail: `这里要选到日，画像里只到月（${v}），按当月 1 日填的，请核对` });
+      }
       if (why) { attention.push({ section: f.section, label: `${next.name} · ${f.label}`, kind: "没填上", detail: why }); await keepDom(s, page, f as Mapped, why); } else filled++;
     }
   }
@@ -490,6 +495,10 @@ async function current(page: Page, f: Mapped): Promise<{ value: string; disabled
 
 const frameOf = (page: Page, f: Mapped | { frame: string }): Frame => (f.frame ? page.frames().find((x) => x.url() === f.frame) ?? page.mainFrame() : page.mainFrame());
 const locate = (page: Page, f: { frame: string; local: number }) => frameOf(page, f).locator(`[data-jobos-i="${f.local}"]`).first();
+
+/** What a control answers when it wants a day and the value stops at the month; and that month's first day. */
+const WANTS_DAY = /具体到日|具体哪一天/;
+const firstOf = (v: string) => { const m = /^(\d{4})\D{1,2}(\d{1,2})\D?$/.exec(v.trim()); return m ? `${m[1]}-${m[2].padStart(2, "0")}-01` : ""; };
 
 /** Write one field and read it back after blur. Returns "" on success, otherwise why it did not take. */
 async function write(page: Page, f: Mapped): Promise<string> {
