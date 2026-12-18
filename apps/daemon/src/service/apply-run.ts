@@ -7,7 +7,7 @@ import { DomainError, NotFound } from "./domain.js";
 import { openBrowser, browserOpen, activePage, readForm, mapFields, normLabel, reusableAnswer, SENSITIVE, peopleSection, type Mapped, type FormField } from "./apply.js";
 import { pickResume, resumeByLabel } from "./resumes.js";
 import { listFacts, upsertFact } from "./profile.js";
-import { choose, optionsOf } from "./apply-widgets.js";
+import { choose, optionsOf, popupAtFailure } from "./apply-widgets.js";
 import { planBlocks, slotsOf, valueIn, addEntry, blockKind, partOf, planRecords, sameName, projectPart, isOngoingBox, studyEnd, visitEntries, leftOut } from "./apply-blocks.js";
 import { readReference } from "./apply-reference.js";
 const MAX_ENTRIES = 30;
@@ -352,14 +352,20 @@ async function tick(s: Services): Promise<void> {
   await banner(page, `Zhiro 填完了：填了 ${filled} 项${bySite ? `，网站按简历填了 ${bySite} 项` : ""}${left ? `，还有 ${left} 项要你补（清单在 Zhiro 里）` : ""}。检查后请你自己点提交。`, "#16a34a");
 }
 
-/** The markup around a control that could not be set, plus any open pop-up: what is needed to fix its driver. Local only. */
+/**
+ * The markup around a control that could not be set, plus its pop-up: what is needed to fix its driver. Local only.
+ * The pop-up is the one the driver had open when it gave up (popupAtFailure); by now the driver has closed it, and a
+ * record made of what is still open never held the list or calendar that failed (every 北森 record up to 2026-12-09).
+ * Where the driver kept none, whatever is open now.
+ */
 async function keepDom(s: Services, page: Page, f: Mapped, why: string): Promise<void> {
+  const then = popupAtFailure();
   if (!run) return;
-  const html = await locate(page, f).evaluate((e) => {
+  const html = await locate(page, f).evaluate((e, then) => {
     const field = e.closest("[class*='apply-field'], .form-item, .ant-form-item, .el-form-item") ?? e.parentElement ?? e;
-    const pops = Array.from(document.querySelectorAll("body > div, body > section")).filter((d) => getComputedStyle(d).position !== "static" && (d as HTMLElement).offsetHeight > 0 && !d.contains(field));
-    return [field.outerHTML, ...pops.map((p) => p.outerHTML)].join("\n<!-- pop-up -->\n").slice(0, 60_000);
-  }).catch(() => "");
+    const pops = then ? [then] : Array.from(document.querySelectorAll("body > div, body > section")).filter((d) => getComputedStyle(d).position !== "static" && (d as HTMLElement).offsetHeight > 0 && !d.contains(field)).map((p) => p.outerHTML);
+    return [field.outerHTML, ...pops].join("\n<!-- pop-up -->\n").slice(0, 60_000);
+  }, then).catch(() => "");
   if (!html) return;
   const file = join(s.config.vault, "runs", "apply", `${run.applicationId}.debug.html`);
   const prev = existsSync(file) ? readFileSync(file, "utf8") : "";
@@ -529,6 +535,8 @@ export async function setField(s: Services, local: number, value: string, frame 
     setLately.set(box, [...lately, t]);
     const why = await write(page, { ...f, proposed: value, status: "可填" }).catch((e) => String(e?.message ?? e).split("\n")[0]);
     const now = (await current(page, f).catch(() => null))?.value ?? "";
+    // the same record the run's own pass keeps: what the assistant could not set is what a driver gets fixed from
+    if (why) await keepDom(s, page, f, why);
     if (why) return out(false, why, now, ["dropdown", "select", "cascader"].includes(f.type) ? (f.options.length ? f.options : await optionsOf(page, locate(page, f)).catch(() => [])) : f.options);
     ours.set(keyOf(f), value);
     if (run) set(s, { attention: run.attention.filter((a) => !(a.section === f.section && a.label === f.label)) });

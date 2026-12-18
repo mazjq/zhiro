@@ -1,6 +1,6 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { createServices, testConfig } from "../services.js";
-import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -263,6 +263,43 @@ describe.skipIf(!CHROME)("技能逐条填；列表里的一行不记成基本信
     expect(currentRun()!.learned).toEqual(["政治面貌"]);
     expect(listFacts(db).items.filter((f) => f.kind === "basic").map((f) => f.data.field).sort()).toEqual(["姓名", "政治面貌"]);
   }, 90_000);
+});
+
+// 北森's shape: a select's list is a layer at the end of <body>, and it is gone once the driver has pressed Escape
+const LAYERED = `<!doctype html><meta charset="utf-8"><title>申请职位</title>
+<h3>个人信息</h3>
+${["姓名", "邮箱", "手机号码", "微信"].map((l) => `<div class="form-item"><div class="form-item__title"><label class="form-item__text">${l}</label></div><div class="form-item__control"><div class="phoenix-input"><input class="phoenix-input__input"></div></div></div>`).join("")}
+<div class="form-item"><div class="form-item__title"><label class="form-item__text">政治面貌</label></div><div class="form-item__control"><div class="phoenix-select" id="party"><input readonly placeholder="请选择"><span class="phoenix-select__tipEle"></span></div></div></div>
+<script>
+document.querySelector("#party").onclick = () => { document.querySelector(".common-unmodeled-layer")?.remove(); const l = document.createElement("div"); l.className = "common-unmodeled-layer";
+  l.innerHTML = '<div class="phoenix-selectList">' + ["群众", "共青团员"].map((t) => '<div class="phoenix-selectList__listItem">' + t + "</div>").join("") + "</div>"; document.body.appendChild(l); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelector(".common-unmodeled-layer")?.remove(); });
+</script>`;
+
+describe.skipIf(!CHROME)("没填上的控件：记录里有当时的弹层", () => {
+  afterAll(async () => { stopRun(); await closeBrowser(); });
+  it("the record of a control that could not be set holds the list the driver had open, from the run's pass and from apply.set alike", async () => {
+    const vault = mkdtempSync(join(tmpdir(), "jobos-kept-"));
+    const db = openDb(join(vault, "t.db"));
+    const domain = new Domain(db);
+    const s: Services = createServices({ db: db, domain, config: testConfig(vault, { reminders: { daysBefore: [] }, sources: [] }) });
+    for (const [field, value] of [["姓名", "李示例"], ["政治面貌", "中共党员"]]) upsertFact(db, { kind: "basic", data: { field, value } }, "本人确认");
+    ingest(domain, vault, "beisen", "demo", [{ externalId: "1", url: "https://example.com/j", title: "工程师", company: "示例", locations: [], publisher: "示例", grade: "官方", isOriginal: true, confidence: 1 } as any]);
+    const app = domain.createApplication((db.prepare("select id from position").get() as any).id);
+    const html = join(vault, "form.html"); writeFileSync(html, LAYERED, "utf8");
+    await startRun(s, app.id, { tickMs: 100, headless: true, url: pathToFileURL(html).href });
+    await until(() => currentRun()?.state === "待你提交");
+    expect(currentRun()!.attention).toEqual([expect.objectContaining({ label: "政治面貌", kind: "没填上", detail: "没有「中共党员」这个选项" })]);
+    const record = () => readFileSync(join(vault, "runs", "apply", `${app.id}.debug.html`), "utf8");
+    const lists = () => record().match(/<div class="common-unmodeled-layer"><div class="phoenix-selectList">.*?共青团员/g)?.length ?? 0;
+    expect(record()).toContain("个人信息 / 政治面貌: 没有「中共党员」这个选项");
+    expect(lists()).toBe(1); // the list itself, closed before the record was written
+    const party = (await readForm()).fields.find((f) => f.label === "政治面貌")!;
+    expect(await setField(s, party.local, "无党派人士", "", { label: "政治面貌" })).toMatchObject({ ok: false, reason: "没有「无党派人士」这个选项", options: ["群众", "共青团员"] });
+    expect(record()).toContain("个人信息 / 政治面貌: 没有「无党派人士」这个选项");
+    expect(lists()).toBe(2);
+    stopRun();
+  }, 60_000);
 });
 
 describe("打开的是「页面不存在」", () => {

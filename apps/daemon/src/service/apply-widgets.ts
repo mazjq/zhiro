@@ -81,6 +81,25 @@ async function press(loc: Locator): Promise<void> {
   catch { for (const type of ["mousedown", "mouseup", "click"]) await loc.dispatchEvent(type, { bubbles: true }, { timeout: 1500 }); }
 }
 
+/**
+ * What stood over the form when a driver last gave up — the list, calendar or area picker it could not work — as markup,
+ * taken before the driver closes it. The record kept afterwards (keepDom, apply-run) held the box alone: on 2026-12-09
+ * five 北森 fixes each needed the pop-up's markup, and each time it had to be recovered from the site's script. A pop-up
+ * is 北森's layer, or a positioned box at the top of <body> that holds none of the form's own boxes. Read once by
+ * whoever keeps the record; it stays on this machine.
+ */
+let leftOpen = "";
+export const popupAtFailure = (): string => { const h = leftOpen; leftOpen = ""; return h; };
+async function keep(page: Page): Promise<void> {
+  leftOpen = await page.evaluate((layer) => {
+    const pops = [...Array.from(document.querySelectorAll(layer)), ...Array.from(document.querySelectorAll("body > div, body > section")).filter((d) => getComputedStyle(d).position !== "static" && !d.querySelector("[data-jobos-i]"))]
+      .filter((p, i, all) => (p as HTMLElement).offsetHeight > 0 && all.indexOf(p) === i);
+    return pops.filter((p) => !pops.some((o) => o !== p && o.contains(p))).map((p) => p.outerHTML).join("\n").slice(0, 50_000);
+  }, LAYER).catch(() => "");
+}
+/** A driver gives up: what is open is kept, then closed. Returns the reason, for the driver to return. */
+async function giveUp(page: Page, why: string): Promise<string> { await keep(page); await page.keyboard.press("Escape").catch(() => {}); return why; }
+
 const waitFor = async (fn: () => Promise<boolean>, ms = 5000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn().catch(() => false)) return true; await new Promise((r) => setTimeout(r, 120)); } return false; };
 const norm = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").replace(/月$/, "").replace(/^0(\d)$/, "$1");
 
@@ -99,11 +118,11 @@ export async function familyOf(el: Locator): Promise<"moka" | "moka-date" | "mok
 
 /** Set a dropdown / date / area control to `value`. `monthBox` = this is the 月 box of a 年/月 pair. */
 export async function choose(page: Page, el: Locator, value: string, opts: { monthBox?: boolean } = {}): Promise<string> {
+  leftOpen = ""; // what an earlier control left is not this one's
   try { return await chooseIn(page, el, value, opts); }
   catch (e: any) {
     // a pop-up left open took the click meant for the next field (2026-11-16: 籍贯 threw, then 第一学历 「没有弹出来」)
-    await page.keyboard.press("Escape").catch(() => {});
-    return `这个控件没操作成功（${String(e?.message ?? e).split("\n")[0].slice(0, 80)}），请在页面上选`;
+    return giveUp(page, `这个控件没操作成功（${String(e?.message ?? e).split("\n")[0].slice(0, 80)}），请在页面上选`);
   }
 }
 async function chooseIn(page: Page, el: Locator, value: string, opts: { monthBox?: boolean }): Promise<string> {
@@ -355,7 +374,7 @@ async function beisen(page: Page, el: Locator, value: string, monthBox: boolean)
   // an auto-complete (学校) has no layer until you type, and its suggestions come from the server a moment later
   const auto = await el.evaluate((e) => !!e.closest(".phoenix-auto-complete-container")).catch(() => false);
   if (auto || !(await waitFor(async () => (await layer.count()) > 0, 3000))) {
-    if (!(await el.isEditable().catch(() => false))) return "选项没有弹出来";
+    if (!(await el.isEditable().catch(() => false))) { await keep(page); return "选项没有弹出来"; }
     const AC = `[class*='auto-complete'][class*='item'], ${LAYER} .phoenix-selectList__listItem`;
     await page.evaluate(() => { (window as any).__jobosOld = new WeakSet(document.querySelectorAll("*")); }); // what was there before typing
     const until = Date.now() + 12_000;
@@ -368,7 +387,7 @@ async function beisen(page: Page, el: Locator, value: string, monthBox: boolean)
       let r = await pick(page, page.locator("body"), AC, [value, term]);
       if (r === null) r = await overlayPick(page, [value, term]);
       if (r === "") return "";
-      if (r) { await page.keyboard.press("Escape").catch(() => {}); return r; }
+      if (r) return giveUp(page, r);
     }
     // nothing to click. Some tenants take a typed name and say so under the box (「没有搜索到该学校，将使用你输入的学校」):
     // then the name as the profile spells it is the answer
@@ -376,6 +395,7 @@ async function beisen(page: Page, el: Locator, value: string, monthBox: boolean)
     await el.pressSequentially(value, { delay: 30 }).catch(() => {});
     const item = el.locator("xpath=ancestor::*[contains(concat(' ',normalize-space(@class),' '),' form-item ')][1]");
     if (await waitFor(() => item.locator("[class*='manual-input-tips']").first().isVisible(), 2000)) return "";
+    await keep(page);
     await el.blur().catch(() => {});
     await page.waitForTimeout(300);
     return (await el.inputValue().catch(() => "")).trim() === value.trim() ? "名称已经填进去了，但没能在网站的候选里点选，请看一眼这一栏" : "网站的候选里没有这一项";
@@ -396,8 +416,10 @@ async function beisen(page: Page, el: Locator, value: string, monthBox: boolean)
   }
   // the rows are in the layer; where this list is drawn elsewhere, wherever they are on the page
   const r = await pick(page, (await layer.locator(ROWS).count()) ? layer : page.locator("body"), ROWS, variants(value, monthBox), !monthBox);
-  if (r !== "") { await page.keyboard.press("Escape").catch(() => {}); return r ?? `没有「${value}」这个选项`; }
-  return (await waitFor(async () => (await shown()).includes(value) || variants(value, monthBox).map(norm).includes(norm(await shown())), 2000)) ? "" : "选了但页面没有显示";
+  if (r !== "") return giveUp(page, r ?? `没有「${value}」这个选项`);
+  if (await waitFor(async () => (await shown()).includes(value) || variants(value, monthBox).map(norm).includes(norm(await shown())), 2000)) return "";
+  await keep(page);
+  return "选了但页面没有显示";
 }
 
 // the years of the decade on show. The panel also holds the year before it and the year after, greyed: a click there
@@ -406,25 +428,25 @@ const YEARS = ":not([class*='last-decade']):not([class*='next-decade']) > .phoen
 
 async function beisenDate(page: Page, layer: Locator, value: string): Promise<string> {
   const m = value.match(/(\d{4})\D{0,2}(\d{1,2})?(?:\D{0,2}(\d{1,2}))?/);
-  if (!m?.[2]) { await page.keyboard.press("Escape").catch(() => {}); return "画像里缺月份"; }
+  if (!m?.[2]) return giveUp(page, "画像里缺月份");
   const [year, month, day] = [m[1], `${Number(m[2])}月`, m[3]];
   const full = await layer.locator(".phoenix-calendar-date-panel").count();
-  if (full && !day) { await page.keyboard.press("Escape").catch(() => {}); return "这里要具体到日，画像里只有年月"; }
+  if (full && !day) return giveUp(page, "这里要具体到日，画像里只有年月");
   await layer.locator(full ? ".phoenix-calendar-year-select" : ".phoenix-calendar-month-panel-year-select").first().click();
   for (let i = 0; i < 15; i++) {
     if ((await pick(page, layer, YEARS, [year], false)) === "") break;
     const years = (await layer.locator(YEARS).allTextContents()).map((t) => Number(t.trim())).filter(Boolean);
-    if (!years.length || i === 14) { await page.keyboard.press("Escape").catch(() => {}); return "日历里翻不到这一年"; }
+    if (!years.length || i === 14) return giveUp(page, "日历里翻不到这一年");
     await layer.locator(Number(year) < Math.min(...years) ? "[class*='prev-decade-btn']" : "[class*='next-decade-btn']").first().click({ timeout: 3000 });
   }
   if (full) await layer.locator(".phoenix-calendar-month-select").first().click().catch(() => {});
-  if ((await pick(page, layer, ".phoenix-calendar-month-panel-month, [class*='month-panel-cell']", [month], false)) !== "") { await page.keyboard.press("Escape").catch(() => {}); return "日历里没选上月份"; }
+  if ((await pick(page, layer, ".phoenix-calendar-month-panel-month, [class*='month-panel-cell']", [month], false)) !== "") return giveUp(page, "日历里没选上月份");
   if (full) {
     const d = String(Number(day));
     // the grid also shows the last days of the month before and the first of the month after, marked on the cell (td)
     // around the number: looked for inside the number, the mark was never found, and the 29th clicked was December's
     const inMonth = layer.locator(".phoenix-calendar-tbody td:not([class*='last-month']):not([class*='next-month']) .phoenix-calendar-date").filter({ hasText: new RegExp(`^\\s*${d}\\s*$`) });
-    if ((await inMonth.count()) !== 1) return "日历里没选上日期";
+    if ((await inMonth.count()) !== 1) return giveUp(page, "日历里没选上日期");
     await inMonth.first().click();
   }
   return "";
@@ -440,7 +462,7 @@ async function beisenArea(page: Page, layer: Locator, value: string): Promise<st
   await waitFor(async () => (await rows.count()) > 0, 8000);
   await layer.locator("input[placeholder='搜索']").first().pressSequentially(last, { delay: 60 });
   const items = rows.filter({ has: page.locator(".area-text-label", { hasText: last }) });
-  if (!(await waitFor(async () => (await items.count()) > 0, 4000))) { await page.keyboard.press("Escape").catch(() => {}); return "地区里搜不到"; }
+  if (!(await waitFor(async () => (await items.count()) > 0, 4000))) return giveUp(page, "地区里搜不到");
   let hit = items;
   if ((await items.count()) > 1) {
     // the search is by substring: 青岛 also finds 青岛经济技术开发区, as do 115 cities. The one row named exactly so is the place meant;
@@ -448,7 +470,7 @@ async function beisenArea(page: Page, layer: Locator, value: string): Promise<st
     const names = await items.evaluateAll((els) => els.map((e) => e.querySelector(".area-text-label")?.textContent ?? ""));
     const same = names.flatMap((n, i) => (bareArea(n) === last ? [i] : []));
     hit = same.length === 1 ? items.nth(same[0]) : items.filter({ has: page.locator(".area-item-path", { hasText: bareArea(levels[0] ?? "") }) });
-    if (same.length !== 1 && (levels.length < 2 || (await hit.count()) !== 1)) { await page.keyboard.press("Escape").catch(() => {}); return "同名地区不止一个，没有替你选"; }
+    if (same.length !== 1 && (levels.length < 2 || (await hit.count()) !== 1)) return giveUp(page, "同名地区不止一个，没有替你选");
   }
   await hit.first().locator(".icon-container").first().click();
   await layer.locator(".phoenix-button__content").filter({ hasText: /^\s*确定\s*$/ }).first().click(); // not 「确定投递」 elsewhere
@@ -476,7 +498,7 @@ async function generic(page: Page, el: Locator, value: string, monthBox: boolean
     else return "选项没有弹出来";
   }
   const r = await pick(page, page.locator("body"), popup, variants(value, monthBox), !monthBox);
-  if (r !== "") { await page.keyboard.press("Escape").catch(() => {}); return r ?? `没有「${value}」这个选项`; }
+  if (r !== "") return giveUp(page, r ?? `没有「${value}」这个选项`);
   return "";
 }
 
@@ -526,7 +548,7 @@ async function genericCascade(page: Page, el: Locator, value: string): Promise<s
   for (const [i, level] of levels.entries()) {
     const want = bareArea(level);
     const ok = await waitFor(async () => (await page.locator(nodes).evaluateAll((els, w) => els.some((e) => (e as HTMLElement).getBoundingClientRect().height > 0 && (e.textContent ?? "").normalize("NFKC").replace(/\s+/g, "").replace(/(省|市|自治区|壮族自治区|回族自治区|维吾尔自治区|特别行政区|地区|区|县|旗|自治州|盟)$/, "") === w), want)), i === 0 ? 3000 : 2000);
-    if (!ok) { await page.keyboard.press("Escape").catch(() => {}); return i === 0 ? "级联选择框没有弹出来" : `选了「${levels.slice(0, i).join(" ")}」之后没有出现「${level}」`; }
+    if (!ok) return giveUp(page, i === 0 ? "级联选择框没有弹出来" : `选了「${levels.slice(0, i).join(" ")}」之后没有出现「${level}」`);
     await page.locator(nodes).evaluateAll((els, w) => {
       document.querySelectorAll("[data-jobos-pick]").forEach((e) => e.removeAttribute("data-jobos-pick"));
       const hit = els.filter((e) => (e as HTMLElement).getBoundingClientRect().height > 0 && (e.textContent ?? "").normalize("NFKC").replace(/\s+/g, "").replace(/(省|市|自治区|壮族自治区|回族自治区|维吾尔自治区|特别行政区|地区|区|县|旗|自治州|盟)$/, "") === w);
@@ -537,8 +559,7 @@ async function genericCascade(page: Page, el: Locator, value: string): Promise<s
   }
   const shown = ((await el.inputValue().catch(() => "")) || ((await el.locator("xpath=ancestor::*[contains(@class,'cascader')][1]").first().textContent({ timeout: 300 }).catch(() => "")) ?? "")).normalize("NFKC");
   if (bareArea(shown).includes(bareArea(levels[levels.length - 1])) || shown.includes(levels[levels.length - 1])) return "";
-  await page.keyboard.press("Escape").catch(() => {});
-  return `这里要选到下一级，画像里只写到「${levels.join("")}」`;
+  return giveUp(page, `这里要选到下一级，画像里只写到「${levels.join("")}」`);
 }
 
 // ---------- 飞书招聘 (atsx-* components; structure recorded on a live form by ApplyKit, MIT, 4f3cb1a: src/content/adapters/feishu.ts)
