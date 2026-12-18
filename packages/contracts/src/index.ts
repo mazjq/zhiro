@@ -1372,8 +1372,8 @@ export const tools = {
   }),
   "apply.removeEntry": defineTool({
     name: "apply.removeEntry",
-    description: "在开着的网申表单里删掉多段栏目中的一段：网站解析简历带出来的重复段、乱段，或本人没有的那一类（空的工作经历）。section 和 entry 取自 apply.read（entry 从 0 起）；删完这一栏目的段号会变、各栏的 local 作废，再删、再填这一栏目之前先再读一次。只在这一段确实少了一段时才算成功。删的是页面上的内容，删错了只能重新加再填：只删确定多余的；家庭成员等他人信息的段不删。",
-    input: Type.Object({ section: Type.String(), entry: Type.Number() }),
+    description: "在开着的网申表单里删掉多段栏目中的一段：网站解析简历带出来的重复段、乱段，或本人没有的那一类（空的工作经历）。section 和 entry 取自 apply.read（entry 从 0 起）；删了撤不回，所以请带上 shows：这一段里某一栏现在显示的文字（学校名、公司名、奖项名，照 apply.read 的 value），对不上就不删并告诉你这一段现在是什么；删完这一栏目的段号会变、各栏的 local 作废，再删、再填这一栏目之前先再读一次。只在这一段确实少了一段时才算成功。删的是页面上的内容，删错了只能重新加再填：只删确定多余的；家庭成员等他人信息的段不删。",
+    input: Type.Object({ section: Type.String(), entry: Type.Number({ minimum: 0 }), shows: Type.Optional(Type.String({ description: "这一段里某一栏现在显示的文字，用来核对删的是哪一段" })) }),
     output: Type.Object({ ok: Type.Boolean(), left: Type.Number(), reason: Type.String() }),
     effects: { localWrite: false, externalAction: true, dataEgress: false, reversible: false },
     execution: "sync",

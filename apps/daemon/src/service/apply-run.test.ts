@@ -224,19 +224,31 @@ describe.skipIf(!CHROME)("提交之后 (N1)", () => {
 
 // a section of three entries and a box after it. 「添加」 puts the new entry first; 「删除」 takes the entry's own
 // elements out of the page
-const SCHOOL = (name: string) => `<div class="apply-fields-1"><div class="apply-field-a"><div class="title-b">学校名称</div><input value="${name}"></div><div class="apply-field-a"><div class="title-b">专业名称</div><input></div><span class="del" onclick="this.closest('.apply-fields-1').remove()">删除</span></div>`;
+const SCHOOL = (name: string, more = "", del = "this.closest('.apply-fields-1').remove()") => `<div class="apply-fields-1"><div class="apply-field-a"><div class="title-b">学校名称</div><input value="${name}"></div><div class="apply-field-a"><div class="title-b">专业名称</div><input></div>${more}<span class="del" onclick="${del}">删除</span></div>`;
 const ENTRIES = `<!doctype html><meta charset="utf-8"><title>申请职位</title>
-<div class="apply-block-1" id="edu"><div class="blockTitle-1">教育背景 <span class="add"><span>添加</span></span></div>${["示例大学甲", "示例大学乙", "示例大学丙"].map(SCHOOL).join("")}</div>
+<div class="apply-block-1" id="edu"><div class="blockTitle-1">教育背景 <span class="add"><span>添加</span></span></div>${["示例大学甲", "示例大学乙", "示例大学丙"].map((n) => SCHOOL(n)).join("")}</div>
 <div class="blockTitle-x1">其他</div><div class="apply-field-a"><div class="title-b">特长</div><input></div>
 <script>document.querySelector("#edu .add").onclick = () => document.querySelector("#edu .blockTitle-1").insertAdjacentHTML("afterend", ${JSON.stringify(SCHOOL(""))});</script>`;
 
+// the same section where taking an entry out is asked about first: 乙 with 「确定」, 丙 in other words; 甲 holds a file
+// input. A notice with a 「确定」 of its own is on the page all along, and beside 特长 a 「删除」 that is no entry's
+const ASKING = `<!doctype html><meta charset="utf-8"><title>申请职位</title>
+<div class="modal" id="notice" style="position:fixed;top:10px;right:10px">公告<button onclick="window.noticed = 1">确定</button></div>
+<div class="apply-block-1" id="edu"><div class="blockTitle-1">教育背景</div>${SCHOOL("示例大学甲", '<div class="apply-field-a"><div class="title-b">学位证书</div><input type="file" style="display:none"></div>')}${SCHOOL("示例大学乙", "", "ask(this, '确定')")}${SCHOOL("示例大学丙", "", "ask(this, '好的')")}</div>
+<div class="blockTitle-x1">其他</div><div class="apply-field-a"><div class="title-b">特长</div><input><a onclick="window.cleared = 1">删除</a></div>
+<script>
+function ask(x, word) { const e = x.closest(".apply-fields-1"), d = document.createElement("div"); d.className = "modal"; d.style.cssText = "position:fixed;top:10px;left:10px;background:#fff";
+  d.innerHTML = "确定删除吗？<button>取消</button><button>" + word + "</button>"; d.firstElementChild.onclick = () => d.remove(); d.lastElementChild.onclick = () => { e.remove(); d.remove(); }; document.body.appendChild(d); }
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") document.querySelectorAll(".modal:not(#notice)").forEach((m) => m.remove()); });
+</script>`;
+
 describe.skipIf(!CHROME)("一栏的编号跟着这一栏，不跟着位置", () => {
   afterAll(async () => { stopRun(); await closeBrowser(); });
-  const setup = async () => {
+  const setup = async (form = ENTRIES) => {
     const vault = mkdtempSync(join(tmpdir(), "jobos-ids-"));
     const db = openDb(join(vault, "t.db"));
     const s: Services = createServices({ db: db, domain: new Domain(db), config: testConfig(vault, { reminders: { daysBefore: [] }, sources: [] }) });
-    const html = join(vault, "form.html"); writeFileSync(html, ENTRIES, "utf8");
+    const html = join(vault, "form.html"); writeFileSync(html, form, "utf8");
     await openBrowser(vault, pathToFileURL(html).href, { headless: true });
     const page = await activePage();
     await page.goto(pathToFileURL(html).href);
@@ -262,6 +274,25 @@ describe.skipIf(!CHROME)("一栏的编号跟着这一栏，不跟着位置", () 
     const again = await box("学校名称", "示例大学乙");
     expect(await setField(s, again.local, "示例大学丁", "", { label: "学校名称", section: "教育背景", entry: 1 })).toMatchObject({ ok: true, value: "示例大学丁" });
     expect(await schools()).toEqual(["", "示例大学丁", "示例大学丙"]);
+  }, 60_000);
+
+  it("taking an entry out: not a box outside any entry, not an entry that does not show what was meant, not with another dialog's 「确定」; an entry holding a file goes", async () => {
+    const { s, page, schools } = await setup(ASKING);
+    const seen = () => page.evaluate(() => [(window as any).cleared ?? 0, (window as any).noticed ?? 0, document.querySelectorAll(".modal:not(#notice)").length]);
+    // entry -1 is every box of the section that is in no entry: the 「删除」 beside 特长 clears an upload, it is no entry's
+    expect(await removeEntry(s, "其他", -1)).toMatchObject({ ok: false, reason: expect.stringContaining("段号从 0 起") });
+    await expect(callTool("apply.removeEntry", { section: "其他", entry: -1 }, { kind: "human", via: "desktop" }, s)).rejects.toMatchObject({ code: "BAD_INPUT" });
+    // 丙 asks in words this does not know: the notice's 「确定」, on the page all along, is not pressed for it, and the question is not left open
+    expect(await removeEntry(s, "教育背景", 2, "示例大学丙")).toMatchObject({ ok: false, left: 3, reason: expect.stringContaining("这一段还在") });
+    expect(await seen()).toEqual([0, 0, 0]);
+    // the entry meant is told by what it shows: entry 1 is 乙, not 甲
+    expect(await removeEntry(s, "教育背景", 1, "示例大学甲")).toMatchObject({ ok: false, left: 3, reason: expect.stringContaining("这一段现在是「示例大学乙」") });
+    expect(await schools()).toEqual(["示例大学甲", "示例大学乙", "示例大学丙"]);
+    expect(await removeEntry(s, "教育背景", 1, "示例大学乙")).toEqual({ ok: true, left: 2, reason: "" }); // its own 「确定」, beside the notice's
+    expect(await schools()).toEqual(["示例大学甲", "示例大学丙"]);
+    expect(await removeEntry(s, "教育背景", 0, "示例大学甲")).toEqual({ ok: true, left: 1, reason: "" }); // the one with 学位证书, a file
+    expect(await schools()).toEqual(["示例大学丙"]);
+    expect(await seen()).toEqual([0, 0, 0]);
   }, 60_000);
 });
 

@@ -585,18 +585,45 @@ export async function addFormEntry(s: Services, section: string): Promise<{ ok: 
  * entry fewer. Other people's sections (家庭成员) are the person's own to edit.
  * On 北森's 2022 form that control is a row after the entry's form — an icon and 「删除」 — and an entry that has
  * anything in it asks first (apply-platforms.test.ts, BEISEN22, has the structure as its script draws it).
+ * It cannot be undone, so which entry is meant is checked where it can be: `shows` is a text one of the entry's boxes
+ * must show now (the school, the company, as apply.read gave it) — entry numbers move when an entry is added or taken
+ * out. The confirmation answered is one that came up because of this click: a dialog that was already on the page is
+ * not this delete's, and its 「确定」 is not ours to press.
  */
-export async function removeEntry(s: Services, section: string, entry: number): Promise<{ ok: boolean; left: number; reason: string }> {
+export async function removeEntry(s: Services, section: string, entry: number, shows?: string): Promise<{ ok: boolean; left: number; reason: string }> {
   if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
   if (peopleSection(section)) return { ok: false, left: -1, reason: "这一段是他人的信息，留给本人改" };
+  // -1 is what apply.read gives a box outside any entry: "that entry" was then every such box of the section together,
+  // and a 「删除」 found among them (an uploaded file's) was clicked
+  if (!(entry >= 0)) return { ok: false, left: -1, reason: "段号从 0 起：-1 是不在任何一段里的栏，不是一段。什么也没删" };
   return alone(async () => {
     const page = await activePage();
     // any section that repeats, also one the run does not fill itself (工作经历, 培训经历)
     const fields = (await readForm()).fields;
     const slots = entryNos(fields, section);
-    const slot = { fields: fields.filter((f) => f.section === section && f.entry === entry && f.type !== "file") };
+    // every box of the entry, a file's too: left out, an entry with an attachment in it was "past this entry" at once
+    const slot = { fields: fields.filter((f) => f.section === section && f.entry === entry) };
     if (!slot.fields.length) throw new NotFound(`「${section}」里没有第 ${entry} 段（先用 apply.read 再读一次；段号从 0 起）`);
+    const flat = (v: string) => v.normalize("NFKC").replace(/\s+/g, "");
+    if (shows?.trim() && !slot.fields.some((f) => flat(f.value).includes(flat(shows)))) {
+      const has = slot.fields.map((f) => f.value.trim()).filter((v) => v && !EMPTY.test(v)).slice(0, 3);
+      return { ok: false, left: slots.length, reason: `第 ${entry} 段里没有哪一栏显示「${shows}」，这一段现在是${has.length ? `「${has.join("、")}」` : "空的"}：段号可能变过了，先 apply.read 再删。什么也没删` };
+    }
     const frame = frameOf(page, slot.fields[0]);
+    // the answers of the dialogs showing now, before the click: only one that shows afterwards and is not among these
+    // is this delete's confirmation. A dialog is a box of that kind holding none of the form's own boxes (北森 wraps
+    // every select in .phoenix-unmodeled-layer; a 「是」 shown there is a value, not an answer)
+    const answers = (after: boolean) => page.evaluate((after) => {
+      const w = window as any;
+      const showing = Array.from(document.querySelectorAll("[role='dialog'], [class*='modal'], [class*='Modal'], [class*='dialog'], [class*='Dialog'], [class*='confirm'], [class*='popover'], [class*='layer']"))
+        .filter((d) => !d.querySelector("[data-jobos-i]")).flatMap((d) => Array.from(d.querySelectorAll("button, a, span, div")))
+        .filter((e) => /^\s*(确定|确认|删除|是)\s*$/.test(e.textContent ?? "") && (e as HTMLElement).offsetHeight > 0 && getComputedStyle(e).visibility !== "hidden");
+      document.querySelectorAll("[data-jobos-yes]").forEach((e) => e.removeAttribute("data-jobos-yes"));
+      if (!after) { w.__jobosBefore = new WeakSet(showing); return 0; }
+      const mine = showing.filter((e) => !w.__jobosBefore?.has(e));
+      mine[mine.length - 1]?.setAttribute("data-jobos-yes", "1"); // the innermost of the last: what takes the click
+      return mine.length;
+    }, after).catch(() => 0);
     const found = await frame.locator("body").evaluate((_b, locals) => {
       const mine = new Set(locals.map(String));
       const txt = (e: Element) => (e.textContent ?? "").replace(/\s+/g, "");
@@ -618,21 +645,26 @@ export async function removeEntry(s: Services, section: string, entry: number): 
       // then none on the page for the person either
       return { ok: false, left: slots.length, reason: slots.length === 1 ? "没找到这一段的删除按钮：这一栏目只有这一段，有的网站只剩一段时不让删" : "没找到这一段的删除按钮，请在页面上删" };
     }
+    await answers(false);
     await frame.locator("[data-jobos-del]").first().click({ timeout: 3000 });
     await frame.locator("[data-jobos-del]").evaluateAll((els) => els.forEach((e) => e.removeAttribute("data-jobos-del"))).catch(() => {});
     const gone = async () => (await entriesIn(section)) < slots.length;
     const until = async (ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await gone().catch(() => false)) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
-    if (!(await until(1200))) {
-      // 「确定删除吗？」: the confirming button of whatever dialog is showing — its whole text is the word. Showing: 北森
-      // asks 「是否要删除该组信息？」 (「否」 「是」) in a popover that stays in the page, hidden, once answered 「否」, and
-      // another entry's, made later, was taken for this one's (its script, 2026-12-18)
-      const yes = page.locator("[role='dialog'], [class*='modal'], [class*='Modal'], [class*='dialog'], [class*='Dialog'], [class*='confirm'], [class*='popover'], [class*='layer']").locator("button, a, span, div").filter({ hasText: /^\s*(确定|确认|删除|是)\s*$/ }).filter({ visible: true }).last();
-      if (await yes.isVisible().catch(() => false)) await yes.click({ timeout: 3000 }).catch(() => {});
-    }
+    // 「确定删除吗？」: the confirming button of the dialog this click brought up — its whole text is the word. Showing:
+    // 北森 asks 「是否要删除该组信息？」 (「否」 「是」) in a popover that stays in the page, hidden, once answered 「否」,
+    // and another entry's, made later, was taken for this one's (its script, 2026-12-18)
+    const asked = !(await until(1200)) && (await answers(true)) > 0;
+    if (asked) await page.locator("[data-jobos-yes]").first().click({ timeout: 3000 }).catch(() => {});
     const ok = await until(4000);
+    // still there: whatever the click brought up (a question in words this does not know) is not left over the form.
+    // Escape, then a click that lands on nothing — a popover closes on the one or the other
+    if (!ok) {
+      await page.keyboard.press("Escape").catch(() => {});
+      await page.evaluate(() => { for (const t of ["mousedown", "mouseup", "click"]) document.body.dispatchEvent(new MouseEvent(t, { bubbles: true })); }).catch(() => {});
+    }
     // the numbers read before are no guide to this section any more: what is left of it is numbered afresh
     if (ok) { filledSignature = ""; await retireBoxes((await readForm()).fields.filter((f) => f.section === section)); }
-    return { ok, left: await entriesIn(section), reason: ok ? "" : "点了删除，但这一段还在，请在页面上看一眼" };
+    return { ok, left: await entriesIn(section), reason: ok ? "" : asked ? "点了删除并答了确认，但这一段还在，请在页面上看一眼" : "点了删除，但这一段还在（没有认得的确认框；弹出来的已关掉），请在页面上看一眼" };
   });
 }
 
