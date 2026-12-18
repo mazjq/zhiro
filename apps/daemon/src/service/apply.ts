@@ -84,7 +84,14 @@ export async function activePage(): Promise<Page> {
   return pages[pages.length - 1];
 }
 
-/** `local` is the field's number inside its own frame; the element carries it as data-jobos-i so the filler can find it again. */
+/**
+ * `local` is the box's own number; the element carries it as data-jobos-i so the filler can find it again. It is an
+ * identity, not a position: the box keeps it for as long as its element is in the page, a new box gets a number never
+ * given before, and a number whose box is gone (or no longer a box) finds nothing. Numbered by position at every read,
+ * an entry added or taken out — by the site's résumé parser, by the person, by apply.addEntry — moved every later
+ * number while the run, apply.set and what the run remembers of its own writing still used the old ones, and a value
+ * went into another box (a real form, 2026-12-09).
+ */
 /** `entry`: which entry of a repeated block (教育背景 / 实习经历 …) the field sits in, -1 outside one. */
 /** `accept`: what a file input takes (its accept attribute), "" when it does not say. */
 export interface FormField { index: number; local: number; frame: string; section: string; label: string; type: string; required: boolean; options: string[]; value: string; placeholder: string; name: string; disabled?: boolean; entry?: number; accept?: string }
@@ -94,7 +101,7 @@ export interface FormField { index: number; local: number; frame: string; sectio
  * wrapper of the common UI kits (Ant Design, Element, Arco — what Moka / 北森 / company sites are built with), a
  * preceding table cell, then placeholder. Custom dropdowns are recognised by role / class, their options only if rendered.
  */
-const READ_FORM = () => {
+const READ_FORM = (floor: number) => {
   const text = (el: Element | null | undefined) => (el?.textContent ?? "").replace(/\s+/g, " ").replace(/[*＊:：]/g, "").trim();
   // off-screen helper inputs (clipboard / focus traps parked at left:-9999px) are not part of the form
   const visible = (el: Element) => { const r = (el as HTMLElement).getBoundingClientRect(); const s = getComputedStyle(el as HTMLElement); return r.width > 3 && r.height > 3 && r.right + window.scrollX > 0 && r.bottom + window.scrollY > 0 && s.visibility !== "hidden" && s.display !== "none"; };
@@ -159,8 +166,12 @@ const READ_FORM = () => {
   const required = (el: Element) => { const item = itemOf(el); return (el as HTMLInputElement).required || item?.getAttribute("req") === "1" || el.getAttribute("aria-required") === "true" || !!el.closest(".is-required, [class*='required']") || !!item?.querySelector(".ant-form-item-required, [class*='required']") || /[*＊]/.test(item?.querySelector(LABEL)?.textContent ?? ""); };
   const out: any[] = [];
   const seen = new Set<Element>();
+  // which number an element has is remembered beside the page (it survives the element being hidden for a while); the
+  // attribute is on the boxes of this read only, so whatever looks for stamped elements sees these and no others
+  const w = window as any, ids: WeakMap<Element, number> = (w.__jobosIds ??= new WeakMap());
+  let next = Math.max(floor, w.__jobosNext ?? 0); // the floor: numbers given in this frame before the page was replaced
   document.querySelectorAll("[data-jobos-i]").forEach((e) => e.removeAttribute("data-jobos-i"));
-  const stamp = (el: Element) => { el.setAttribute("data-jobos-i", String(out.length)); return out.length; };
+  const stamp = (el: Element) => { let i = ids.get(el); if (i === undefined) { i = next++; ids.set(el, i); } el.setAttribute("data-jobos-i", String(i)); return i; };
   // Moka: every entry of a block is an apply-fields-* wrapper inside apply-block-*; its position is the entry number
   // 飞书: .createFormSection-formList > .resumeEditForm-item, one per entry
   const entryOf = (el: Element) => {
@@ -200,8 +211,12 @@ const READ_FORM = () => {
     }
   }
   for (const el of Array.from(document.querySelectorAll("[role='combobox']:not(input), [contenteditable='true']"))) push(el, el.getAttribute("contenteditable") ? "textarea" : "dropdown", [], text(el));
-  return { title: document.title, url: location.href, fields: out, submitButtons: Array.from(document.querySelectorAll("button, input[type=submit], [role=button]")).map((b) => text(b)).filter((s) => /提交|投递|确认投递|submit|apply/i.test(s)).slice(0, 5) };
+  w.__jobosNext = next;
+  return { title: document.title, url: location.href, fields: out, next, submitButtons: Array.from(document.querySelectorAll("button, input[type=submit], [role=button]")).map((b) => text(b)).filter((s) => /提交|投递|确认投递|submit|apply/i.test(s)).slice(0, 5) };
 };
+
+/** No box number below this is given again, also after the page is replaced. */
+let nextLocal = 0;
 
 export async function readForm(): Promise<{ title: string; url: string; fields: FormField[]; submitButtons: string[] }> {
   const page = await activePage();
@@ -212,16 +227,30 @@ export async function readForm(): Promise<{ title: string; url: string; fields: 
     // calls; that helper does not exist inside the page, so give it one. Vitest compiles differently and never hit this —
     // `pnpm --filter @zhiro/daemon check:apply` runs the same read under tsx.
     const within = <T,>(p: Promise<T>) => Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error("读取页面超时")), 15_000))]);
-    const r = await within(frame.evaluate("globalThis.__name = globalThis.__name || ((f) => f)").then(() => frame.evaluate(READ_FORM))).catch((e) => {
+    const r = await within(frame.evaluate("globalThis.__name = globalThis.__name || ((f) => f)").then(() => frame.evaluate(READ_FORM, nextLocal))).catch((e) => {
       // sub-frames (ads, detached, cross-origin) may simply not answer; a failure in the page itself must be seen
       if (main) throw new DomainError("READ_FAILED", `读取页面失败：${String(e?.message ?? e).split("\n")[0]}`);
       return null;
     });
     if (!r) continue;
+    nextLocal = Math.max(nextLocal, r.next);
     for (const f of r.fields) fields.push({ ...f, index: fields.length, frame: frame === page.mainFrame() ? "" : frame.url() });
     r.submitButtons.forEach((s: string) => submit.add(s));
   }
   return { title: await page.title(), url: page.url(), fields, submitButtons: [...submit] };
+}
+
+/**
+ * These boxes give their numbers up: read again they get new ones, and the old ones find nothing. For a section an
+ * entry was just taken out of — a page may keep the elements and move the remaining entries' contents up through them
+ * (北森 draws an entry not yet saved by its position), and a number read before would then be another entry's box.
+ */
+export async function retireBoxes(fields: FormField[]): Promise<void> {
+  const page = await activePage();
+  for (const frame of page.frames()) {
+    const locals = fields.filter((f) => f.frame === (frame === page.mainFrame() ? "" : frame.url())).map((f) => f.local);
+    if (locals.length) await frame.evaluate((locals) => { for (const i of locals) { const e = document.querySelector(`[data-jobos-i="${i}"]`); if (e) { (window as any).__jobosIds?.delete(e); e.removeAttribute("data-jobos-i"); } } }, locals).catch(() => {});
+  }
 }
 
 // ---------- mapping: which fact card answers which field

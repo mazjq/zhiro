@@ -1354,7 +1354,7 @@ export const tools = {
   }),
   "apply.set": defineTool({
     name: "apply.set",
-    description: "在开着的网申表单里改一栏：自动填完之后剩下的、填错的，由助手接着填好，本人只做确认。`local`、`label`（以及多段栏目的 `section`、`entry`）、`frame` 都照 apply.read 给的填：`local` 在表单变化后会变，栏名对不上就不写并告诉你，那时先再读一次。同一栏两分钟内最多写 3 次。文本框直接写入（覆盖原值）；下拉、日期、地区按文字选（日期写 2024-06 或 2024-06-15）；单选 / 复选按选项文字。写完回读页面上的实际值放在 value 里，和要的不一样就是没成，看 reason。下拉里没有这个值时 options 是这一栏的可选项，从里面挑一个再设。只填画像里有的、或本人说过的内容，不编。证件号、家庭成员等他人的信息、网站锁定的栏、上传文件不代填。永不点击提交。",
+    description: "在开着的网申表单里改一栏：自动填完之后剩下的、填错的，由助手接着填好，本人只做确认。`local`、`label`（以及多段栏目的 `section`、`entry`）、`frame` 都照 apply.read 给的填：`local` 是这一栏自己的编号，表单里增删别的栏它不变；这一栏被网站重画或删掉后编号作废（NOT_FOUND），栏名、段对不上也不写并告诉你，那时先再读一次。同一栏两分钟内最多写 3 次。文本框直接写入（覆盖原值）；下拉、日期、地区按文字选（日期写 2024-06 或 2024-06-15）；单选 / 复选按选项文字。写完回读页面上的实际值放在 value 里，和要的不一样就是没成，看 reason。下拉里没有这个值时 options 是这一栏的可选项，从里面挑一个再设。只填画像里有的、或本人说过的内容，不编。证件号、家庭成员等他人的信息、网站锁定的栏、上传文件不代填。永不点击提交。",
     input: Type.Object({ local: Type.Number(), value: Type.String(), label: Type.String(), section: Type.Optional(Type.String()), entry: Type.Optional(Type.Number()), frame: Type.Optional(Type.String()) }),
     output: Type.Object({ ok: Type.Boolean(), section: Type.String(), label: Type.String(), value: Type.String(), reason: Type.String(), options: Type.Array(Type.String()) }),
     effects: { localWrite: false, externalAction: true, dataEgress: true, reversible: true },
@@ -1372,7 +1372,7 @@ export const tools = {
   }),
   "apply.removeEntry": defineTool({
     name: "apply.removeEntry",
-    description: "在开着的网申表单里删掉多段栏目中的一段：网站解析简历带出来的重复段、乱段，或本人没有的那一类（空的工作经历）。section 和 entry 取自 apply.read（entry 从 0 起）；删完段号会变，删下一段前先再读一次。只在这一段确实少了一段时才算成功。删的是页面上的内容，删错了只能重新加再填：只删确定多余的；家庭成员等他人信息的段不删。",
+    description: "在开着的网申表单里删掉多段栏目中的一段：网站解析简历带出来的重复段、乱段，或本人没有的那一类（空的工作经历）。section 和 entry 取自 apply.read（entry 从 0 起）；删完这一栏目的段号会变、各栏的 local 作废，再删、再填这一栏目之前先再读一次。只在这一段确实少了一段时才算成功。删的是页面上的内容，删错了只能重新加再填：只删确定多余的；家庭成员等他人信息的段不删。",
     input: Type.Object({ section: Type.String(), entry: Type.Number() }),
     output: Type.Object({ ok: Type.Boolean(), left: Type.Number(), reason: Type.String() }),
     effects: { localWrite: false, externalAction: true, dataEgress: false, reversible: false },

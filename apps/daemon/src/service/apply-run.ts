@@ -4,7 +4,7 @@ import type { Frame, Page } from "playwright-core";
 import type { Services } from "../services.js";
 import type { Db } from "../db.js";
 import { DomainError, NotFound } from "./domain.js";
-import { openBrowser, browserOpen, activePage, readForm, mapFields, normLabel, reusableAnswer, SENSITIVE, peopleSection, type Mapped, type FormField } from "./apply.js";
+import { openBrowser, browserOpen, activePage, readForm, retireBoxes, mapFields, normLabel, reusableAnswer, SENSITIVE, peopleSection, type Mapped, type FormField } from "./apply.js";
 import { pickResume, resumeByLabel } from "./resumes.js";
 import { listFacts, upsertFact } from "./profile.js";
 import { choose, optionsOf, popupAtFailure } from "./apply-widgets.js";
@@ -621,7 +621,8 @@ export async function removeEntry(s: Services, section: string, entry: number): 
       if (await yes.isVisible().catch(() => false)) await yes.click({ timeout: 3000 }).catch(() => {});
     }
     const ok = await until(4000);
-    if (ok) filledSignature = "";
+    // the numbers read before are no guide to this section any more: what is left of it is numbered afresh
+    if (ok) { filledSignature = ""; await retireBoxes((await readForm()).fields.filter((f) => f.section === section)); }
     return { ok, left: await entriesIn(section), reason: ok ? "" : "点了删除，但这一段还在，请在页面上看一眼" };
   } finally { busy = false; }
 }

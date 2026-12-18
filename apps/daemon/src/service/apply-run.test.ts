@@ -8,7 +8,7 @@ import { openDb } from "../db.js";
 import { Domain } from "./domain.js";
 import { ingest } from "../data/index.js";
 import { upsertFact, listFacts } from "./profile.js";
-import { closeBrowser, activePage, readForm } from "./apply.js";
+import { openBrowser, closeBrowser, activePage, readForm } from "./apply.js";
 import { planBlocks } from "./apply-blocks.js";
 import { startRun, currentRun, runActive, setField, addFormEntry, removeEntry, stopRun, submittedNow, PARSE_WAIT } from "./apply-run.js";
 Object.assign(PARSE_WAIT, { step: 150, start: 0, most: 3000 }); // the test page parses nothing
@@ -184,6 +184,49 @@ describe.skipIf(!CHROME)("提交之后 (N1)", () => {
     await (await activePage()).locator("button").click();
     await until(() => currentRun()?.state === "已投递");
     expect(domain.getApplication(app.id).state).toBe("submitted");
+  }, 60_000);
+});
+
+// a section of three entries and a box after it. 「添加」 puts the new entry first; 「删除」 takes the entry's own
+// elements out of the page
+const SCHOOL = (name: string) => `<div class="apply-fields-1"><div class="apply-field-a"><div class="title-b">学校名称</div><input value="${name}"></div><div class="apply-field-a"><div class="title-b">专业名称</div><input></div><span class="del" onclick="this.closest('.apply-fields-1').remove()">删除</span></div>`;
+const ENTRIES = `<!doctype html><meta charset="utf-8"><title>申请职位</title>
+<div class="apply-block-1" id="edu"><div class="blockTitle-1">教育背景 <span class="add"><span>添加</span></span></div>${["示例大学甲", "示例大学乙", "示例大学丙"].map(SCHOOL).join("")}</div>
+<div class="blockTitle-x1">其他</div><div class="apply-field-a"><div class="title-b">特长</div><input></div>
+<script>document.querySelector("#edu .add").onclick = () => document.querySelector("#edu .blockTitle-1").insertAdjacentHTML("afterend", ${JSON.stringify(SCHOOL(""))});</script>`;
+
+describe.skipIf(!CHROME)("一栏的编号跟着这一栏，不跟着位置", () => {
+  afterAll(async () => { stopRun(); await closeBrowser(); });
+  const setup = async () => {
+    const vault = mkdtempSync(join(tmpdir(), "jobos-ids-"));
+    const db = openDb(join(vault, "t.db"));
+    const s: Services = createServices({ db: db, domain: new Domain(db), config: testConfig(vault, { reminders: { daysBefore: [] }, sources: [] }) });
+    const html = join(vault, "form.html"); writeFileSync(html, ENTRIES, "utf8");
+    await openBrowser(vault, pathToFileURL(html).href, { headless: true });
+    const page = await activePage();
+    await page.goto(pathToFileURL(html).href);
+    const schools = () => page.evaluate(() => Array.from(document.querySelectorAll("#edu .apply-fields-1")).map((e) => (e.querySelector("input") as HTMLInputElement).value));
+    const box = async (label: string, value = "") => (await readForm()).fields.find((f) => f.label === label && f.value === value)!;
+    return { s, page, schools, box };
+  };
+
+  it("a box keeps its number when an entry is added before it; a number read before an entry was taken out is refused, not sent to the next entry's box", async () => {
+    const { s, schools, box } = await setup();
+    const [skill, first] = [await box("特长"), await box("学校名称", "示例大学甲")];
+    expect(await addFormEntry(s, "教育背景")).toMatchObject({ ok: true, entries: 4 });
+    expect(await schools()).toEqual(["", "示例大学甲", "示例大学乙", "示例大学丙"]);
+    expect(await box("特长")).toMatchObject({ local: skill.local });
+    expect(await box("学校名称", "示例大学甲")).toMatchObject({ local: first.local, entry: 1 });
+    // what was read of 乙, then 甲 is taken out: by position that number, caption, section and entry are now 丙's
+    const second = await box("学校名称", "示例大学乙");
+    expect(second.entry).toBe(2);
+    expect(await removeEntry(s, "教育背景", 1)).toMatchObject({ ok: true, left: 3 });
+    await expect(setField(s, second.local, "不该写进去", "", { label: "学校名称", section: "教育背景", entry: 2 })).rejects.toThrow(/没有 local=/);
+    expect(await schools()).toEqual(["", "示例大学乙", "示例大学丙"]);
+    // read again, the box is found and set
+    const again = await box("学校名称", "示例大学乙");
+    expect(await setField(s, again.local, "示例大学丁", "", { label: "学校名称", section: "教育背景", entry: 1 })).toMatchObject({ ok: true, value: "示例大学丁" });
+    expect(await schools()).toEqual(["", "示例大学丁", "示例大学丙"]);
   }, 60_000);
 });
 
