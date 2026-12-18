@@ -80,6 +80,11 @@ describe.skipIf(!CHROME)("开始网申 (ADR-024)", () => {
     expect(basics).toContain("政治面貌=中共党员");
     expect(basics).toContain("为什么选择我司=看好示例汽车的方向@示例汽车"); // a question about the company: kept for that company
     expect(basics.join()).not.toContain("4201");
+    // the run is over and stays as a record: a form opened afterwards is not read as 示例汽车's, so the answer kept for
+    // that company is not offered there
+    await page.goto(pathToFileURL(html).href);
+    const read = await callTool("apply.read", {}, { kind: "human", via: "desktop" }, s) as { fields: { label: string; proposed: string; status: string }[] };
+    expect(read.fields.find((f) => f.label === "为什么选择我司")).toMatchObject({ proposed: "", status: "由你填写" });
   }, 60_000);
 });
 

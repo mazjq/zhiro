@@ -484,8 +484,9 @@ const handlers: { [N in ToolName]: Handler<N> } = {
   "apply.open": (i, _a, s) => openBrowser(s.config.vault, i.url),
   // mapped as the run maps it, the person's 「系统填写」 document before the profile: read without it, a box the run had
   // filled from the document came back 「已有内容」 beside the profile's other answer, and what only the document
-  // answers as 「画像里没有」
-  "apply.read": async (_i, _a, s) => { const form = await readForm(); return { ...form, fields: await mapFields(s.domain.db, s.llm, form.fields, readReference(s.config.apply?.referenceDoc), currentRun()?.company) }; },
+  // answers as 「画像里没有」. Whose form it is, is known only while a run is on: a run that is over stays as a record, and
+  // its company's own answers were offered on the next company's form opened with apply.open
+  "apply.read": async (_i, _a, s) => { const form = await readForm(); return { ...form, fields: await mapFields(s.domain.db, s.llm, form.fields, readReference(s.config.apply?.referenceDoc), runActive() ? currentRun()?.company : undefined) }; },
   "apply.start": async (i, _a, s) => ({ run: await startRun(s, i.applicationId) }),
   "apply.status": () => ({ run: currentRun() }),
   "apply.platforms": (_i, _a, s) => listPlatforms(s.domain.db),
