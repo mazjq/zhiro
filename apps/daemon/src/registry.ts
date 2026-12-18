@@ -88,7 +88,7 @@ export const inboxDeps = (s: Services): InboxDeps => ({ domain: s.domain, vault:
 export const docDeps = (s: Services): Deps => ({ db: s.domain.db, vault: s.config.vault, llm: s.llm, onChanged: () => void rerunAuto(s).then(() => s.onBackgroundChanged?.("documents")) });
 import { recommenders, runRecommender, tagCompany, rerunAuto } from "./recommenders/index.js";
 import { listPresets, savePreset, removePreset, suggestTerms } from "./recommenders/preset.js";
-import { tierOf, undoPlan, recordAction, listActions, undoAction, setMode, setAgentConfig, maxWritesPerTurn } from "./service/tiers.js";
+import { tierOf, undoPlan, recordAction, listActions, undoAction, setMode, setAgentConfig, maxWritesPerTurn, FORM_FILLING, NOT_FORM_FILLING } from "./service/tiers.js";
 import { backendOf, } from "./agent/backend.js";
 import { exportVault, defaultExportPath } from "./service/export.js";
 import { join } from "node:path";
@@ -132,7 +132,7 @@ const EXTERNAL_WINDOW_MS = 10 * 60_000;
 let externalInFlight = 0; // writes past the check and not yet recorded: counted so eleven at once cannot all pass (single-threaded, so this is exact)
 function externalWritesRecently(s: Services): number {
   const since = new Date(Date.now() - EXTERNAL_WINDOW_MS).toISOString();
-  const r = s.domain.db.prepare("select count(*) as n from agent_action where at > ? and actor like 'agent:%' and actor not like 'agent:embedded:%' and actor != 'agent:career' and (tool not like 'apply.%' or tool = 'apply.reference')").get(since) as { n: number };
+  const r = s.domain.db.prepare(`select count(*) as n from agent_action where at > ? and actor like 'agent:%' and actor not like 'agent:embedded:%' and actor != 'agent:career' and ${NOT_FORM_FILLING}`).get(since) as { n: number };
   return r.n + externalInFlight;
 }
 
@@ -717,13 +717,12 @@ async function callToolHere(name: string, input: unknown, actor: Actor, s: Servi
       // ⑤ past the budget every write becomes a card: the built-in assistant and an embedded turn count per turn (overflow),
       // an external harness has no turn and is counted over the last ten minutes
       const external = actor.cred === "agent";
-      // Filling the open form is not held to the budget, and does not use it up: one form is dozens of boxes, none of
-      // them submitted and each one set again at will. What is guarded there is a wrong box and a loop (setField) —
-      // the person, 2026-12-09: 「防止的应该是误填、死循环，而不是有能填的不填」
-      const onForm = name.startsWith("apply.") && name !== "apply.reference";
+      // filling the open form is not held to the budget and does not use it up (FORM_FILLING): its rows are left out of
+      // every count below. apply.open and apply.start were let through with it; they are under the budget as any write
+      const onForm = FORM_FILLING.includes(name);
       const overflow = !onForm && (actor.overflow
         || (external && externalWritesRecently(s) >= maxWritesPerTurn(s))
-        || (actor.cred === "turn" && !!actor.turnId && (s.domain.db.prepare("select count(*) as n from agent_action where turn_id = ?").get(actor.turnId) as { n: number }).n >= maxWritesPerTurn(s)));
+        || (actor.cred === "turn" && !!actor.turnId && (s.domain.db.prepare(`select count(*) as n from agent_action where turn_id = ? and ${NOT_FORM_FILLING}`).get(actor.turnId) as { n: number }).n >= maxWritesPerTurn(s)));
       const tier = overflow ? "ask" : tierOf(name, contract, inp, s, external);
       if (tier === "ask") {
         const proposal = s.domain.createProposal(name, inp, actorLabel(actor), (inp.note ?? inp.reason ?? "") as string, undefined, actor.turnId);
@@ -737,10 +736,11 @@ async function callToolHere(name: string, input: unknown, actor: Actor, s: Servi
       // ADR-025 「直接做」: local and reversible — executed now, logged, undoable from the chat
       const inverse = undoPlan(name, inp, s);
       if (contract.effects.localWrite && name !== "position.watch") poolDirty();
-      if (external) externalInFlight++;
+      const counted = external && !onForm;
+      if (counted) externalInFlight++;
       let out: any;
       try { out = await withPurpose(name, String(inp.applicationId ?? inp.id ?? ""), () => executeDirect(name as ToolName, inp, actor, s)); }
-      finally { if (external) externalInFlight--; }
+      finally { if (counted) externalInFlight--; }
       const action = recordAction(s, actorLabel(actor), name, inp, inverse(out), out, actor.turnId);
       audit(actorLabel(actor), true, `action ${action.id}`);
       return { ...out, action, ...(inHarness ? { note: "已执行。用户要撤销时调 history.undo({ id: action.id })" } : {}) };
