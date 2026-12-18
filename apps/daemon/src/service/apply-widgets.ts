@@ -412,7 +412,9 @@ async function beisen(page: Page, el: Locator, value: string, monthBox: boolean)
     const d = isoOf(value)!;
     await waitFor(async () => /\d{4}\D+\d/.test(await shown()), 1500);
     const now = await shown(), got = now.replace(/\D/g, "");
-    return !got || got.startsWith(d.y + d.m + (got.length >= 8 ? d.d : "")) ? "" : `页面上选成了「${now}」，不是「${value}」，请在页面上改`;
+    // a box that shows nothing after its calendar was worked has not been seen to take the date: said, not passed
+    if (!got) return "在日历里选了，但这一栏没有显示出日期，请在页面上看一眼";
+    return got.startsWith(d.y + d.m + (got.length >= 8 ? d.d : "")) ? "" : `页面上选成了「${now}」，不是「${value}」，请在页面上改`;
   }
   // the rows are in the layer; where this list is drawn elsewhere, wherever they are on the page
   const r = await pick(page, (await layer.locator(ROWS).count()) ? layer : page.locator("body"), ROWS, variants(value, monthBox), !monthBox);

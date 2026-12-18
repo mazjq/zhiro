@@ -228,7 +228,9 @@ async function tick(s: Services): Promise<void> {
     // N4: fields of earlier steps that are no longer on screen stay in lastForm, so what the user typed there is learned too
     if (labelled.length >= 3) {
       gone = 0;
-      const fresh = await mapFields(s.domain.db, undefined, form.fields, undefined, run.company);
+      // with the person's document, as the pass maps: a box that shows up only now and that the document answers was
+      // 「画像里没有」 here, and what the person typed into it was learned as a new card
+      const fresh = await mapFields(s.domain.db, undefined, form.fields, readReference(s.config.apply?.referenceDoc), run.company);
       // a field that moved down keeps what was decided for its caption (a box Zhiro filled is not the user's typing)
       const merged = fresh.map((f) => { const old = lastForm.find((o) => keyOf(o) === keyOf(f)) ?? lastForm.find((o) => capOf(o) === capOf(f)); return old ? { ...old, ...f, factKey: old.factKey, proposed: old.proposed, source: old.source, status: old.status, how: old.how } : f; });
       lastForm = carry(lastForm, merged);
@@ -544,9 +546,11 @@ export async function setField(s: Services, local: number, value: string, frame 
       return out(false, `local=${local} 现在是「${f.section} / ${f.label}」${(f.entry ?? -1) >= 0 ? `第 ${f.entry} 段` : ""}，不是你要的那一栏：表单变过了，先 apply.read 再设。什么也没写`);
     if (f.type === "file") return out(false, "文件由本人上传");
     if (f.status === "不代填") return out(false, "这一栏不代填：证件号、家庭成员等他人的信息、网站锁定的栏，留给本人");
-    const box = `${f.frame}|${f.section}|${f.entry ?? -1}|${f.label}`, t = Date.now(), lately = (setLately.get(box) ?? []).filter((x) => t - x < 120_000);
+    // by the box itself (its number): keyed by caption, the 年 / 月 / 年 / 月 boxes under one 「就读时间」 were one box, and the fourth was refused
+    const box = `${f.frame}|${f.local}`, t = Date.now(), lately = (setLately.get(box) ?? []).filter((x) => t - x < 120_000);
     if (lately.length >= 3) return out(false, "这一栏两分钟内已经写了 3 次，先停下：看页面上这一栏现在是什么，再决定要不要接着写");
     setLately.set(box, [...lately, t]);
+    shortened.delete(keyOf(f));
     const why = await write(page, { ...f, proposed: value, status: "可填" }).catch((e) => String(e?.message ?? e).split("\n")[0]);
     const now = (await current(page, f).catch(() => null))?.value ?? "";
     // the same record the run's own pass keeps: what the assistant could not set is what a driver gets fixed from
@@ -554,7 +558,8 @@ export async function setField(s: Services, local: number, value: string, frame 
     if (why) return out(false, why, now, ["dropdown", "select", "cascader"].includes(f.type) ? (f.options.length ? f.options : await optionsOf(page, locate(page, f)).catch(() => [])) : f.options);
     ours.set(keyOf(f), value);
     if (run) set(s, { attention: run.attention.filter((a) => !(a.section === f.section && a.label === f.label)) });
-    return out(true, "", now);
+    // written, but not all of it: said, as the pass says it in its report
+    return out(true, shortened.has(keyOf(f)) ? `这一栏最多 ${shortened.get(keyOf(f))} 字，写进去的是按句截短的 ${now.length} 字，请核对` : "", now);
   });
 }
 

@@ -118,7 +118,7 @@ document.querySelector("#born").onclick = () => {
     for (let i = 0; i < 42; i++, d.setDate(d.getDate() + 1)) { if (i % 7 === 0) row = l.querySelector("tbody").appendChild(document.createElement("tr"));
       const td = document.createElement("td"), at = new Date(d); td.className = "phoenix-calendar-cell" + (at < first ? " phoenix-calendar-last-month-cell" : at.getMonth() !== m ? " phoenix-calendar-next-month-btn-day" : "");
       td.innerHTML = '<div class="phoenix-calendar-date">' + at.getDate() + "</div>";
-      td.onclick = () => { document.querySelector("#born .phoenix-select__tipEle").textContent = at.getFullYear() + "-" + String(at.getMonth() + 1).padStart(2, "0") + "-" + String(at.getDate()).padStart(2, "0"); l.remove(); }; row.appendChild(td); }
+      td.onclick = () => { if (!window.mute) document.querySelector("#born .phoenix-select__tipEle").textContent = at.getFullYear() + "-" + String(at.getMonth() + 1).padStart(2, "0") + "-" + String(at.getDate()).padStart(2, "0"); l.remove(); }; row.appendChild(td); }
     l.querySelector(".phoenix-calendar-year-select").onclick = years; l.querySelector(".phoenix-calendar-month-select").onclick = months; };
   const years = () => { l.innerHTML = '<div class="phoenix-date-picker__wrap"><div class="phoenix-calendar-date-panel"><span class="phoenix-calendar-year-panel-prev-decade-btn">«</span><span class="phoenix-calendar-year-panel-next-decade-btn">»</span></div></div>';
     const p = l.querySelector(".phoenix-calendar-date-panel"); p.children[0].onclick = () => { dec -= 10; years(); }; p.children[1].onclick = () => { dec += 10; years(); };
@@ -236,5 +236,9 @@ describe.skipIf(!CHROME)("widget drivers (Moka sd-*, 北森 phoenix-*)", () => {
     await page.keyboard.press("Escape");
     expect(await choose(page, await box("民族"), "回族")).toBe("");
     expect(await page.locator(".cal-layer").count()).toBe(0);
+    // a calendar worked to the end whose box then shows nothing: not taken for a date that went in
+    await page.goto(area);
+    await page.evaluate(() => { (window as any).mute = true; });
+    expect(await choose(page, await box("出生日期"), "2000-01-29")).toMatch(/没有显示出日期/);
   }, 60_000);
 });

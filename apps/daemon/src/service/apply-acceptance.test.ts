@@ -179,4 +179,12 @@ describe("re-verification regressions", () => {
     const m = await mapFields(profile(), undefined, [...people, ...titles].map((section, index) => field({ index, section, label: "姓名" })));
     expect(m.map((x) => x.status)).toEqual([...people.map(() => "不代填"), ...titles.map(() => "可填")]);
   });
+  it("a sensitive caption inside an entry of a repeated block is 不代填, not one more box of the entry", async () => {
+    const m = await mapFields(profile(), undefined, [field({ index: 0, section: "教育经历", entry: 0, label: "学校名称" }), field({ index: 1, section: "教育经历", entry: 0, label: "身份证号" })]);
+    expect(m.map((x) => x.status)).toEqual(["多段", "不代填"]);
+  });
+  it("a form's own title that says 实习 is not a list of internships: 学校 / 学历 / 专业 under it are the person's own", async () => {
+    const m = await mapFields(profile(), undefined, [...["学校", "学历", "专业"].map((label, index) => field({ index, section: "2027届实习生招聘报名表", label })), field({ index: 3, section: "实习经历", label: "专业" })]);
+    expect(m.map((x) => [x.status, x.proposed])).toEqual([["可填", "示例大学"], ["可填", "博士"], ["可填", "控制科学与工程"], ["由你填写", ""]]);
+  });
 });

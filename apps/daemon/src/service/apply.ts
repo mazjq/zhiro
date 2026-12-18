@@ -427,6 +427,7 @@ export async function mapFields(db: Db, llm: Llm | undefined, fields: FormField[
     const label = normLabel(m.label || m.placeholder || m.name);
     if (m.type === "file") { m.status = "上传文件"; continue; }
     if (m.disabled) { m.status = "不代填"; continue; } // locked by the site (account-level or parsed): not ours to change
+    if (SENSITIVE.test(label)) { m.status = "不代填"; continue; } // before 「多段」: a 证件号 inside an entry is no more ours to fill than one outside
     if ((m.entry ?? -1) >= 0 && blockKind(m.section)) { m.status = "多段"; continue; } // an entry of 教育背景 / 实习经历 …: filled record by record (apply-blocks)
     if (/手机|电话/.test(label) && m.type === "dropdown") { m.status = "不代填"; continue; } // the +86 box beside the number
     if (SENSITIVE.test(label) || peopleSection(m.section) || others.has(i)) { m.status = "不代填"; continue; }
@@ -436,7 +437,8 @@ export async function mapFields(db: Db, llm: Llm | undefined, fields: FormField[
     if (fromDoc && !/^(姓名|电话|邮箱)$/.test(canonOf(label))) { m.factKey = `ref.${fromDoc.key}`; m.how = "文档"; continue; }
     const eduBlock = /教育|学历|学校|education/i.test(m.section);
     // 「专业与课程」 under 培训经历 is that training's, not the degree's major (2026-12-09)
-    const otherList = !eduBlock && /培训|工作|实习|项目|获奖|奖项|证书|社团|实践/.test(m.section);
+    // not a form's own title read as the section (「2027届实习生招聘报名表」): 学校 / 学历 / 专业 there are the person's own
+    const otherList = !eduBlock && !FORM_TITLE.test(m.section) && /培训|工作|实习|项目|获奖|奖项|证书|社团|实践/.test(m.section);
     const eduHit = NOT_EDU.test(label) || otherList ? undefined : EDU.find(([re]) => re.test(label));
     // 「取得毕业证时间」「毕业时间」 in 个人信息 ask about the highest degree too
     const edu = eduHit && (eduBlock || ["school", "degree", "major"].includes(eduHit[1]) || (eduHit[1] === "end" && /毕业|学位/.test(label))) ? eduHit : undefined;

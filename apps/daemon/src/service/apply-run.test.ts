@@ -186,6 +186,9 @@ describe.skipIf(!CHROME)("多段经历 (milestone c)", () => {
     const degree = boxes.find((f) => f.label === "学历" && f.value === "请选择")!;
     expect(await setField(s, degree.local, "硕士")).toMatchObject({ ok: false, options: ["请选择", "本科", "博士"] });
     expect(await setField(s, degree.local, "本科")).toMatchObject({ ok: true, value: "本科" });
+    // the 年 / 月 / 年 / 月 boxes under one 「就读时间」 are four boxes, each set once — not one box written four times
+    const period = boxes.filter((f) => f.label === "就读时间" && f.entry === 0);
+    for (const [i, v] of ["2017", "09", "2021", "06"].entries()) expect(await setField(s, period[i].local, v, "", { label: "就读时间", section: "教育背景", entry: 0 })).toMatchObject({ ok: true, value: v });
     await expect(setField(s, 99999, "x")).rejects.toThrow(/没有 local=99999/);
     // an award kept to the month, on a calendar of days: its first day, and the report says so
     expect(await page.evaluate(() => Array.from(document.querySelectorAll("#award input")).map((i) => (i as HTMLInputElement).value))).toEqual(["示例杯控制竞赛一等奖", "2019-08-01"]);
@@ -232,7 +235,7 @@ describe.skipIf(!CHROME)("提交之后 (N1)", () => {
 const SCHOOL = (name: string, more = "", del = "this.closest('.apply-fields-1').remove()") => `<div class="apply-fields-1"><div class="apply-field-a"><div class="title-b">学校名称</div><input value="${name}"></div><div class="apply-field-a"><div class="title-b">专业名称</div><input></div>${more}<span class="del" onclick="${del}">删除</span></div>`;
 const ENTRIES = `<!doctype html><meta charset="utf-8"><title>申请职位</title>
 <div class="apply-block-1" id="edu"><div class="blockTitle-1">教育背景 <span class="add"><span>添加</span></span></div>${["示例大学甲", "示例大学乙", "示例大学丙"].map((n) => SCHOOL(n)).join("")}</div>
-<div class="blockTitle-x1">其他</div><div class="apply-field-a"><div class="title-b">特长</div><input></div>
+<div class="blockTitle-x1">其他</div><div class="apply-field-a"><div class="title-b">特长</div><input maxlength="12"></div>
 <script>document.querySelector("#edu .add").onclick = () => document.querySelector("#edu .blockTitle-1").insertAdjacentHTML("afterend", ${JSON.stringify(SCHOOL(""))});</script>`;
 
 // the same section where taking an entry out is asked about first: 乙 with 「确定」, 丙 in other words; 甲 holds a file
@@ -281,6 +284,11 @@ describe.skipIf(!CHROME)("一栏的编号跟着这一栏，不跟着位置", () 
     expect(await schools()).toEqual(["", "示例大学丁", "示例大学丙"]);
   }, 60_000);
 
+  it("a text longer than its box takes is set cut at a sentence, and the answer says so", async () => {
+    const { s, box } = await setup();
+    expect(await setField(s, (await box("特长")).local, "控制算法设计与仿真；实时控制与工程部署", "", { label: "特长" })).toMatchObject({ ok: true, value: "控制算法设计与仿真；", reason: expect.stringContaining("最多 12 字") });
+  }, 60_000);
+
   it("taking an entry out: not a box outside any entry, not an entry that does not show what was meant, not with another dialog's 「确定」; an entry holding a file goes", async () => {
     const { s, page, schools } = await setup(ASKING);
     const seen = () => page.evaluate(() => [(window as any).cleared ?? 0, (window as any).noticed ?? 0, document.querySelectorAll(".modal:not(#notice)").length]);
@@ -309,7 +317,7 @@ describe.skipIf(!CHROME)("本人的「系统填写」文档：读到的和填进
     const domain = new Domain(db);
     // a .docx is a zip whose word/document.xml holds the paragraphs
     const docx = join(vault, "系统填写.docx");
-    writeFileSync(docx, zipWrite([{ name: "word/document.xml", data: Buffer.from(`<w:document><w:body>${["网申常见栏目", "政治面貌：中共党员", "民族：汉族"].map((l) => `<w:p><w:r><w:t>${l}</w:t></w:r></w:p>`).join("")}</w:body></w:document>`, "utf8") }]));
+    writeFileSync(docx, zipWrite([{ name: "word/document.xml", data: Buffer.from(`<w:document><w:body>${["网申常见栏目", "政治面貌：中共党员", "民族：汉族", "身高/cm：178"].map((l) => `<w:p><w:r><w:t>${l}</w:t></w:r></w:p>`).join("")}</w:body></w:document>`, "utf8") }]));
     const s: Services = createServices({ db: db, domain, config: testConfig(vault, { reminders: { daysBefore: [] }, sources: [], apply: { referenceDoc: docx } }) });
     for (const [field, value] of [["姓名", "李示例"], ["政治面貌", "群众"]]) upsertFact(db, { kind: "basic", data: { field, value } }, "本人确认");
     ingest(domain, vault, "moka", "demo", [{ externalId: "1", url: "https://example.com/j", title: "工程师", company: "示例", locations: [], publisher: "示例", grade: "官方", isOriginal: true, confidence: 1 } as any]);
@@ -321,7 +329,14 @@ describe.skipIf(!CHROME)("本人的「系统填写」文档：读到的和填进
     // read without the document, 政治面貌 came back 「已有内容」 with the profile's 群众 proposed, and 民族 as 「画像里没有」
     const read = await callTool("apply.read", {}, { kind: "human", via: "desktop" }, s) as { fields: { label: string; value: string; proposed: string; status: string; how: string }[] };
     expect(read.fields.filter((f) => /政治面貌|民族/.test(f.label)).map((f) => [f.label, f.value, f.proposed, f.status, f.how])).toEqual([["政治面貌", "中共党员", "中共党员", "可填", "文档"], ["民族", "汉族", "汉族", "可填", "文档"]]);
-    stopRun();
+    // a box the form shows only now, which the document answers too: what the person types there is not news to learn
+    const page = await activePage();
+    await page.evaluate(() => document.querySelector("button")!.insertAdjacentHTML("beforebegin", '<div class="apply-field-a"><div class="title-b">身高</div><input></div>'));
+    await page.locator("input").nth(5).fill("178");
+    await new Promise((r) => setTimeout(r, 500));
+    await page.locator("button").click();
+    await until(() => currentRun()?.state === "已投递");
+    expect(currentRun()!.learned).toEqual([]);
   }, 60_000);
 });
 
