@@ -510,14 +510,27 @@ const locate = (page: Page, f: { frame: string; local: number }) => frameOf(page
  * no such option, the list is returned to choose from. Nothing is submitted. What goes in counts as the run's own
  * writing, so it is not learned later as something the person typed.
  */
+/** How long the assistant's act on the form waits for the run's own pass, or for another such act (ms). A test shortens it. */
+export const BUSY_WAIT = { ms: 30_000 };
+/**
+ * The assistant's acts on the form (apply.set, addEntry, removeEntry) happen one at a time, and never while the run's
+ * own pass is at work on the page. One that has waited its time out answers that it did nothing: it used to go ahead
+ * beside the pass — two drivers on one page, two pop-ups open — and, done, cleared the mark the pass was still working
+ * under.
+ */
+async function alone<T>(act: () => Promise<T>): Promise<T> {
+  for (const t = Date.now(); busy && Date.now() - t < BUSY_WAIT.ms; ) await new Promise((r) => setTimeout(r, 100));
+  if (busy) throw new DomainError("APPLY_BUSY", `表单正被占着：自动填写这一轮（或上一次对表单的操作）过了 ${Math.round(BUSY_WAIT.ms / 1000)} 秒还没结束。这一次什么也没写、什么也没动；等 apply.status 的 state 不再是「填写中」再调`);
+  busy = true;
+  try { return await act(); } finally { busy = false; }
+}
+
 /** box → when the assistant set it, lately: the same box over and over is a loop, not filling */
 const setLately = new Map<string, number[]>();
 
 export async function setField(s: Services, local: number, value: string, frame = "", is: { label?: string; section?: string; entry?: number } = {}): Promise<{ ok: boolean; section: string; label: string; value: string; reason: string; options: string[] }> {
   if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
-  for (let i = 0; busy && i < 300; i++) await new Promise((r) => setTimeout(r, 100)); // the run's own look at the form, or its pass, finishes first
-  busy = true;
-  try {
+  return alone(async () => {
     const page = await activePage();
     page.setDefaultTimeout(5000);
     // the same mapping apply.read gave the assistant: the person's document too
@@ -542,7 +555,7 @@ export async function setField(s: Services, local: number, value: string, frame 
     ours.set(keyOf(f), value);
     if (run) set(s, { attention: run.attention.filter((a) => !(a.section === f.section && a.label === f.label)) });
     return out(true, "", now);
-  } finally { busy = false; }
+  });
 }
 
 /** The entries a repeated section has now. */
@@ -554,9 +567,7 @@ const entriesIn = async (section: string) => entryNos((await readForm()).fields,
  */
 export async function addFormEntry(s: Services, section: string): Promise<{ ok: boolean; entries: number; reason: string }> {
   if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
-  for (let i = 0; busy && i < 300; i++) await new Promise((r) => setTimeout(r, 100));
-  busy = true;
-  try {
+  return alone(async () => {
     const page = await activePage();
     const before = await entriesIn(section);
     if (before >= 40) return { ok: false, entries: before, reason: "这一栏目已经有 40 段了，先停下看一眼页面" }; // a loop, not a list
@@ -564,7 +575,7 @@ export async function addFormEntry(s: Services, section: string): Promise<{ ok: 
     const entries = await entriesIn(section);
     if (ok) filledSignature = ""; // the form has a new shape: the run looks at it again instead of taking it for a new page
     return { ok, entries, reason: ok ? "" : "没能添加新的一段（没找到这一段的「添加」，或点了没有出现新的一段）" };
-  } finally { busy = false; }
+  });
 }
 
 /**
@@ -578,9 +589,7 @@ export async function addFormEntry(s: Services, section: string): Promise<{ ok: 
 export async function removeEntry(s: Services, section: string, entry: number): Promise<{ ok: boolean; left: number; reason: string }> {
   if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
   if (peopleSection(section)) return { ok: false, left: -1, reason: "这一段是他人的信息，留给本人改" };
-  for (let i = 0; busy && i < 300; i++) await new Promise((r) => setTimeout(r, 100));
-  busy = true;
-  try {
+  return alone(async () => {
     const page = await activePage();
     // any section that repeats, also one the run does not fill itself (工作经历, 培训经历)
     const fields = (await readForm()).fields;
@@ -624,7 +633,7 @@ export async function removeEntry(s: Services, section: string, entry: number): 
     // the numbers read before are no guide to this section any more: what is left of it is numbered afresh
     if (ok) { filledSignature = ""; await retireBoxes((await readForm()).fields.filter((f) => f.section === section)); }
     return { ok, left: await entriesIn(section), reason: ok ? "" : "点了删除，但这一段还在，请在页面上看一眼" };
-  } finally { busy = false; }
+  });
 }
 
 /** What a control answers when it wants a day and the value stops at the month; and that month's first day. */

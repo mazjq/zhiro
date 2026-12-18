@@ -1359,7 +1359,7 @@ export const tools = {
     output: Type.Object({ ok: Type.Boolean(), section: Type.String(), label: Type.String(), value: Type.String(), reason: Type.String(), options: Type.Array(Type.String()) }),
     effects: { localWrite: false, externalAction: true, dataEgress: true, reversible: true },
     execution: "sync",
-    errors: ["BROWSER_NOT_OPEN", "NOT_FOUND", "NO_PAGE"],
+    errors: ["BROWSER_NOT_OPEN", "NOT_FOUND", "NO_PAGE", "APPLY_BUSY"],
   }),
   "apply.addEntry": defineTool({
     name: "apply.addEntry",
@@ -1368,7 +1368,7 @@ export const tools = {
     output: Type.Object({ ok: Type.Boolean(), entries: Type.Number(), reason: Type.String() }),
     effects: { localWrite: false, externalAction: true, dataEgress: false, reversible: true },
     execution: "sync",
-    errors: ["BROWSER_NOT_OPEN", "NO_PAGE"],
+    errors: ["BROWSER_NOT_OPEN", "NO_PAGE", "APPLY_BUSY"],
   }),
   "apply.removeEntry": defineTool({
     name: "apply.removeEntry",
@@ -1377,7 +1377,7 @@ export const tools = {
     output: Type.Object({ ok: Type.Boolean(), left: Type.Number(), reason: Type.String() }),
     effects: { localWrite: false, externalAction: true, dataEgress: false, reversible: false },
     execution: "sync",
-    errors: ["BROWSER_NOT_OPEN", "NOT_FOUND", "NO_PAGE"],
+    errors: ["BROWSER_NOT_OPEN", "NOT_FOUND", "NO_PAGE", "APPLY_BUSY"],
   }),
   "apply.pause": defineTool({
     name: "apply.pause",

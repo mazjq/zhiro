@@ -10,7 +10,7 @@ import { ingest } from "../data/index.js";
 import { upsertFact, listFacts } from "./profile.js";
 import { openBrowser, closeBrowser, activePage, readForm } from "./apply.js";
 import { planBlocks } from "./apply-blocks.js";
-import { startRun, currentRun, runActive, setField, addFormEntry, removeEntry, stopRun, submittedNow, PARSE_WAIT } from "./apply-run.js";
+import { startRun, currentRun, runActive, setField, addFormEntry, removeEntry, stopRun, submittedNow, PARSE_WAIT, BUSY_WAIT } from "./apply-run.js";
 Object.assign(PARSE_WAIT, { step: 150, start: 0, most: 3000 }); // the test page parses nothing
 import type { Services } from "../services.js";
 import { callTool } from "../registry.js";
@@ -80,6 +80,41 @@ describe.skipIf(!CHROME)("开始网申 (ADR-024)", () => {
     expect(basics).toContain("政治面貌=中共党员");
     expect(basics).toContain("为什么选择我司=看好示例汽车的方向@示例汽车"); // a question about the company: kept for that company
     expect(basics.join()).not.toContain("4201");
+  }, 60_000);
+});
+
+describe.skipIf(!CHROME)("助手动表单：一次一个，不和自动填写的这一轮同时", () => {
+  afterAll(async () => { stopRun(); await closeBrowser(); Object.assign(PARSE_WAIT, { start: 0, most: 3000 }); BUSY_WAIT.ms = 30_000; });
+  it("an act that has waited its time out during the run's pass says so, having written nothing and leaving the pass its mark; after the pass it goes through", async () => {
+    const vault = mkdtempSync(join(tmpdir(), "jobos-busy-"));
+    const db = openDb(join(vault, "t.db"));
+    const domain = new Domain(db);
+    const s: Services = createServices({ db: db, domain, config: testConfig(vault, { reminders: { daysBefore: [] }, sources: [] }) });
+    upsertFact(db, { kind: "basic", data: { field: "姓名", value: "李示例" } }, "本人确认");
+    const pdf = join(vault, "cv.pdf"); writeFileSync(pdf, "%PDF-1.4 test");
+    db.prepare("insert into resume(id, name, file_name, file_path, is_default, created_at) values ('r1', '通用版', 'cv.pdf', ?, 1, '2026-01-01')").run(pdf);
+    ingest(domain, vault, "moka", "demo", [{ externalId: "1", url: "https://example.com/j", title: "工程师", company: "示例", locations: [], publisher: "示例", grade: "官方", isOriginal: true, confidence: 1 } as any]);
+    const app = domain.createApplication((db.prepare("select id from position").get() as any).id);
+    const html = join(vault, "form.html"); writeFileSync(html, FORM, "utf8");
+    // the pass uploads the résumé and then watches the form for the site's parser: here for 4 s, with nothing coming
+    Object.assign(PARSE_WAIT, { start: 4000, most: 4000 }); BUSY_WAIT.ms = 300;
+    await startRun(s, app.id, { tickMs: 100, headless: true, url: pathToFileURL(html).href });
+    const page = await activePage();
+    await until(() => currentRun()?.state === "填写中");
+    await page.waitForFunction(() => (document.querySelector("input[type=file]") as HTMLInputElement).files!.length > 0);
+    const party = (await readForm()).fields.find((f) => f.label === "政治面貌")!;
+    const set = () => setField(s, party.local, "群众", "", { label: "政治面貌" });
+    await expect(set()).rejects.toMatchObject({ code: "APPLY_BUSY" });
+    await expect(set()).rejects.toMatchObject({ code: "APPLY_BUSY" }); // the first did not clear the mark the pass works under
+    await expect(addFormEntry(s, "基本信息")).rejects.toMatchObject({ code: "APPLY_BUSY" });
+    await expect(removeEntry(s, "基本信息", 0)).rejects.toMatchObject({ code: "APPLY_BUSY" });
+    expect(currentRun()!.state).toBe("填写中");
+    expect(await page.locator("input").nth(3).inputValue()).toBe("");
+    // given the time, two at once wait for the pass and then for each other
+    BUSY_WAIT.ms = 30_000;
+    expect(await Promise.all([set(), set()])).toEqual([expect.objectContaining({ ok: true, value: "群众" }), expect.objectContaining({ ok: true, value: "群众" })]);
+    await until(() => currentRun()?.state === "待你提交");
+    stopRun();
   }, 60_000);
 });
 
