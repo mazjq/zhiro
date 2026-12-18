@@ -13,6 +13,8 @@ import { planBlocks } from "./apply-blocks.js";
 import { startRun, currentRun, runActive, setField, addFormEntry, removeEntry, stopRun, submittedNow, PARSE_WAIT } from "./apply-run.js";
 Object.assign(PARSE_WAIT, { step: 150, start: 0, most: 3000 }); // the test page parses nothing
 import type { Services } from "../services.js";
+import { callTool } from "../registry.js";
+import { zipWrite } from "./zip.js";
 
 const CHROME = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].some(existsSync);
 
@@ -182,6 +184,30 @@ describe.skipIf(!CHROME)("提交之后 (N1)", () => {
     await (await activePage()).locator("button").click();
     await until(() => currentRun()?.state === "已投递");
     expect(domain.getApplication(app.id).state).toBe("submitted");
+  }, 60_000);
+});
+
+describe.skipIf(!CHROME)("本人的「系统填写」文档：读到的和填进去的是同一份", () => {
+  afterAll(async () => { stopRun(); await closeBrowser(); });
+  it("apply.read maps a box as the run did: the document's answer before the profile's, and what only the document answers", async () => {
+    const vault = mkdtempSync(join(tmpdir(), "jobos-doc-"));
+    const db = openDb(join(vault, "t.db"));
+    const domain = new Domain(db);
+    // a .docx is a zip whose word/document.xml holds the paragraphs
+    const docx = join(vault, "系统填写.docx");
+    writeFileSync(docx, zipWrite([{ name: "word/document.xml", data: Buffer.from(`<w:document><w:body>${["网申常见栏目", "政治面貌：中共党员", "民族：汉族"].map((l) => `<w:p><w:r><w:t>${l}</w:t></w:r></w:p>`).join("")}</w:body></w:document>`, "utf8") }]));
+    const s: Services = createServices({ db: db, domain, config: testConfig(vault, { reminders: { daysBefore: [] }, sources: [], apply: { referenceDoc: docx } }) });
+    for (const [field, value] of [["姓名", "李示例"], ["政治面貌", "群众"]]) upsertFact(db, { kind: "basic", data: { field, value } }, "本人确认");
+    ingest(domain, vault, "moka", "demo", [{ externalId: "1", url: "https://example.com/j", title: "工程师", company: "示例", locations: [], publisher: "示例", grade: "官方", isOriginal: true, confidence: 1 } as any]);
+    const app = domain.createApplication((db.prepare("select id from position").get() as any).id);
+    const html = join(vault, "form.html"); writeFileSync(html, LANDED, "utf8");
+    await startRun(s, app.id, { tickMs: 100, headless: true, url: pathToFileURL(html).href });
+    await until(() => currentRun()?.state === "待你提交");
+    expect(await (await activePage()).evaluate(() => Array.from(document.querySelectorAll("input")).map((i) => i.value))).toEqual(["李示例", "", "", "中共党员", "汉族"]);
+    // read without the document, 政治面貌 came back 「已有内容」 with the profile's 群众 proposed, and 民族 as 「画像里没有」
+    const read = await callTool("apply.read", {}, { kind: "human", via: "desktop" }, s) as { fields: { label: string; value: string; proposed: string; status: string; how: string }[] };
+    expect(read.fields.filter((f) => /政治面貌|民族/.test(f.label)).map((f) => [f.label, f.value, f.proposed, f.status, f.how])).toEqual([["政治面貌", "中共党员", "中共党员", "可填", "文档"], ["民族", "汉族", "汉族", "可填", "文档"]]);
+    stopRun();
   }, 60_000);
 });
 

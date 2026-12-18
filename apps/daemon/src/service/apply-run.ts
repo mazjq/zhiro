@@ -520,7 +520,8 @@ export async function setField(s: Services, local: number, value: string, frame 
   try {
     const page = await activePage();
     page.setDefaultTimeout(5000);
-    const mapped = await mapFields(s.domain.db, undefined, (await readForm()).fields, undefined, run?.company);
+    // the same mapping apply.read gave the assistant: the person's document too
+    const mapped = await mapFields(s.domain.db, undefined, (await readForm()).fields, readReference(s.config.apply?.referenceDoc), run?.company);
     const f = mapped.find((x) => x.local === local && (x.frame ?? "") === frame);
     if (!f) throw new NotFound(`表单里没有 local=${local} 这一栏（先用 apply.read 再读一次）`);
     const out = (ok: boolean, reason: string, now = f.value, options: string[] = []) => ({ ok, section: f.section, label: f.label, value: now, reason, options });
