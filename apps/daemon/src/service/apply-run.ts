@@ -571,6 +571,8 @@ export async function addFormEntry(s: Services, section: string): Promise<{ ok: 
  * person does not have. The entry's own delete control is the one inside the smallest wrapper that holds all of this
  * entry's boxes and none of another's; a confirmation that follows is answered. Done only when the section then has one
  * entry fewer. Other people's sections (家庭成员) are the person's own to edit.
+ * On 北森's 2022 form that control is a row after the entry's form — an icon and 「删除」 — and an entry that has
+ * anything in it asks first (apply-platforms.test.ts, BEISEN22, has the structure as its script draws it).
  */
 export async function removeEntry(s: Services, section: string, entry: number): Promise<{ ok: boolean; left: number; reason: string }> {
   if (!browserOpen()) throw new DomainError("BROWSER_NOT_OPEN", "专用浏览器没有开着");
@@ -602,15 +604,19 @@ export async function removeEntry(s: Services, section: string, entry: number): 
     if (!found.ok) {
       // kept for whoever teaches the tool this site's delete control (local only)
       if (found.html && run) { const file = join(s.config.vault, "runs", "apply", `${run.applicationId}.debug.html`); writeFileSync(file, ((existsSync(file) ? readFileSync(file, "utf8") : "") + `\n<!-- ${now()} ${section} / entry ${entry}: no delete control found -->\n` + found.html).slice(-400_000), "utf8"); }
-      return { ok: false, left: slots.length, reason: "没找到这一段的删除按钮，请在页面上删" };
+      // 北森 draws an entry's delete only while its section has more than one entry (its script, 2026-12-18): there is
+      // then none on the page for the person either
+      return { ok: false, left: slots.length, reason: slots.length === 1 ? "没找到这一段的删除按钮：这一栏目只有这一段，有的网站只剩一段时不让删" : "没找到这一段的删除按钮，请在页面上删" };
     }
     await frame.locator("[data-jobos-del]").first().click({ timeout: 3000 });
     await frame.locator("[data-jobos-del]").evaluateAll((els) => els.forEach((e) => e.removeAttribute("data-jobos-del"))).catch(() => {});
     const gone = async () => (await entriesIn(section)) < slots.length;
     const until = async (ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { if (await gone().catch(() => false)) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
     if (!(await until(1200))) {
-      // 「确定删除吗？」: the confirming button of whatever dialog is showing — its whole text is the word
-      const yes = page.locator("[role='dialog'], [class*='modal'], [class*='Modal'], [class*='dialog'], [class*='Dialog'], [class*='confirm'], [class*='popover'], [class*='layer']").locator("button, a, span, div").filter({ hasText: /^\s*(确定|确认|删除|是)\s*$/ }).last();
+      // 「确定删除吗？」: the confirming button of whatever dialog is showing — its whole text is the word. Showing: 北森
+      // asks 「是否要删除该组信息？」 (「否」 「是」) in a popover that stays in the page, hidden, once answered 「否」, and
+      // another entry's, made later, was taken for this one's (its script, 2026-12-18)
+      const yes = page.locator("[role='dialog'], [class*='modal'], [class*='Modal'], [class*='dialog'], [class*='Dialog'], [class*='confirm'], [class*='popover'], [class*='layer']").locator("button, a, span, div").filter({ hasText: /^\s*(确定|确认|删除|是)\s*$/ }).filter({ visible: true }).last();
       if (await yes.isVisible().catch(() => false)) await yes.click({ timeout: 3000 }).catch(() => {});
     }
     const ok = await until(4000);
