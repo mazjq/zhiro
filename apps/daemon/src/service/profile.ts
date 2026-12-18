@@ -12,7 +12,8 @@ const norm = (s: string) => (s ?? "").normalize("NFKC").toLowerCase().replace(/[
  * the same paper seen in a resume and in its PDF lands on one card with two sources.
  */
 export const FACT_KINDS: Record<string, { label: string; required: string[]; key: (d: Data) => string }> = {
-  basic: { label: "基本信息", required: ["field", "value"], key: (d) => d.field },
+  // an answer written for one company (职业规划, 「为什么选择我司」) is its own card beside the general one and beside other companies'
+  basic: { label: "基本信息", required: ["field", "value"], key: (d) => d.field + (d.company ? "|" + d.company : "") },
   education: { label: "教育", required: ["school", "degree", "major"], key: (d) => d.school + "|" + d.degree },
   direction: { label: "方向关键词", required: ["keyword"], key: (d) => d.keyword },
   exclude: { label: "排除词", required: ["keyword"], key: (d) => d.keyword },
@@ -37,6 +38,27 @@ function row(db: Db, r: any) {
 export function reorderFacts(db: Db, ids: string[]) {
   tx(db, () => ids.forEach((id, i) => db.prepare("update fact set sort = ? where id = ?").run(i + 1, id)));
   return { ok: true };
+}
+
+/**
+ * A 基本信息 card that names a company, saved before its key took the company in (2026-12-09), still carries the field
+ * alone as its key. Under that key a general card for the same field found the company's card and was dropped into it
+ * (a card there keeps its own values), and the same company's next answer made a second card. Such a card gets the key
+ * it would be given today. Done when the database is opened (Domain), not as a numbered migration: SQL cannot NFKC,
+ * and an upgrade holds the fact table to its rows (upgrade.ts). Only dedup_key is written, only on these rows; one
+ * whose new key another card already has is left as it is. Nothing to do once done. Returns how many were rekeyed.
+ */
+export function rekeyCompanyCards(db: Db): number {
+  let n = 0;
+  for (const r of db.prepare("select id, data_json, dedup_key from fact where kind = 'basic' and data_json like '%\"company\"%'").all() as { id: string; data_json: string; dedup_key: string }[]) {
+    const d = json.parse(r.data_json, {} as Data);
+    if (!d.company || r.dedup_key !== norm(d.field ?? "")) continue;
+    const key = norm(FACT_KINDS.basic.key(d));
+    if (key === r.dedup_key || db.prepare("select 1 from fact where kind = 'basic' and dedup_key = ?").get(key)) continue;
+    db.prepare("update fact set dedup_key = ? where id = ?").run(key, r.id);
+    n++;
+  }
+  return n;
 }
 
 export function listFacts(db: Db, q: { kind?: string; query?: string } = {}) {

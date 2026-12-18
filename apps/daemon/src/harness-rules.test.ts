@@ -11,6 +11,7 @@ import { Domain } from "./service/domain.js";
 import { importCsv } from "./service/import-csv.js";
 import { callTool, callableBy, type Actor, type Services } from "./registry.js";
 import { Auth, loadCredentials, sanitizeVia } from "./auth.js";
+import { recordAction } from "./service/tiers.js";
 
 const CSV = `更新时间,公司,企业类型,行业类别,批次,招聘届次,工作地点,招聘岗位,学历要求,专业要求,开始时间,截止时间,简历投递链接,公告链接,是否笔试,公告来源,备注
 2026-09-01,示例汽车,民企,汽车,2027届博士专项,2027届,南京,"底盘控制算法工程师,仿真建模工程师,A1,A2,A3,A4,A5,A6,A7,A8,A9,A10,A11,A12",博士,控制/车辆,2026-08-20,2030-10-15,https://app.mokahr.com/campus-recruitment/demo/1,https://example.com/n,否,校园招聘网,
@@ -110,6 +111,9 @@ describe("ADR-045: the write budget of a caller without a turn", () => {
     const results: any[] = await Promise.all(positions.slice(0, 11).map((p, i) => callTool("position.watch", { positionId: p.id, priority: 1 }, { ...EXTERNAL, via: i % 2 ? "claude" : "codex" }, s)));
     expect(results.filter((r) => r.action).length).toBe(10);
     expect(results.filter((r) => r.proposal).length).toBe(1);
+    // filling the open form is outside the budget: past it, a box is still set at once (here there is no form: the tool
+    // itself answers, where a card would have been returned)
+    await expect(callTool("apply.set", { local: 0, label: "民族", value: "汉族" }, EXTERNAL, s)).rejects.toMatchObject({ code: "BROWSER_NOT_OPEN" });
     // the embedded turn has its own budget (per turn), the external window does not touch it
     const e: any = await callTool("position.watch", { positionId: positions[11].id, priority: 1 }, EMBEDDED, s);
     expect(e.action).toBeTruthy();
@@ -123,6 +127,26 @@ describe("ADR-045: the write budget of a caller without a turn", () => {
     // another turn starts fresh
     const next: any = await callTool("position.watch", { positionId: positions[11].id, priority: 1 }, { ...EMBEDDED, turnId: "turn-2" }, s);
     expect(next.action).toBeTruthy();
+  });
+  it("filling the open form is outside the budget and does not use it up — those four tools only: past the budget apply.start and apply.open are cards", async () => {
+    const { s, positions } = setup();
+    // a form filled box by box, as its rows are recorded: twelve in the last minutes by an external agent, twelve in a turn
+    for (let i = 0; i < 12; i++) for (const [actor, turn] of [["agent:claude", undefined], ["agent:embedded:claude", "turn-9"]] as const)
+      recordAction(s, actor, ["apply.set", "apply.addEntry", "apply.removeEntry"][i % 3], { local: i, label: "民族", value: "汉族" }, null, { ok: true }, turn);
+    // neither count has moved: each still has its ten
+    const turn: any[] = [];
+    for (const p of positions.slice(0, 11)) turn.push(await callTool("position.watch", { positionId: p.id, priority: 1 }, { ...EMBEDDED, turnId: "turn-9" }, s));
+    expect(turn.map((r) => (r.action ? "做了" : "卡")).join("")).toBe("做了".repeat(10) + "卡");
+    const ext: any[] = [];
+    for (const p of positions.slice(0, 10)) ext.push(await callTool("position.watch", { positionId: p.id, priority: 2 }, EXTERNAL, s));
+    expect(ext.every((r) => r.action)).toBe(true);
+    // past the budget: a box is still set at once (no form is open here, so the tool itself answers) …
+    for (const by of [EXTERNAL, { ...EMBEDDED, turnId: "turn-9" }]) await expect(callTool("apply.set", { local: 0, label: "民族", value: "汉族" }, by, s)).rejects.toMatchObject({ code: "BROWSER_NOT_OPEN" });
+    // … but starting a run (it uploads the résumé) and opening an address in the logged-in browser are cards, as any write
+    for (const by of [EXTERNAL, { ...EMBEDDED, turnId: "turn-9" }]) {
+      expect(await callTool("apply.start", { applicationId: "01ARZ3NDEKTSV4RRFFQ69G5FAV" }, by, s)).toMatchObject({ proposal: expect.objectContaining({ kind: "apply.start" }) });
+      expect(await callTool("apply.open", { url: "https://example.com/apply" }, by, s)).toMatchObject({ proposal: expect.objectContaining({ kind: "apply.open" }) });
+    }
   });
 });
 

@@ -5,6 +5,7 @@ import { ulid } from "ulid";
 import { genericCompany, companyKey, sha, upsertCompany, upsertCampaign, upsertPosition, type CampaignInput, type PositionExtra } from "../data/index.js";
 import type { Db } from "../db.js";
 import { json, now, tx } from "../db.js";
+import { rekeyCompanyCards } from "./profile.js";
 import type { Static } from "@zhiro/contracts";
 import { Application, Campaign, Position, Proposal, Stage } from "@zhiro/contracts";
 
@@ -98,6 +99,7 @@ export class Domain {
       const [keep, ...rest] = db.prepare("select id from company where norm = ? order by created_at, id").all(g.norm) as any[];
       for (const r of rest) this.mergeCompany(r.id, keep.id);
     }
+    rekeyCompanyCards(db); // a company's answer saved under the field alone: its key as it would be given today
   }
 
   // ---------- company / campaign / position ----------

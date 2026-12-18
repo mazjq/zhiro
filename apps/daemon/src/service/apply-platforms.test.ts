@@ -8,7 +8,7 @@ import { openDb } from "../db.js";
 import { upsertFact } from "./profile.js";
 import { choose } from "./apply-widgets.js";
 import { slotsOf, addEntry, planBlocks } from "./apply-blocks.js";
-import { resumeInput } from "./apply-run.js";
+import { resumeInput, removeEntry } from "./apply-run.js";
 
 const CHROME = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].some(existsSync);
 
@@ -79,15 +79,20 @@ const WJX = `<!doctype html><meta charset="utf-8"><div id="divQuestion">
  * entry holds #<id>_addButton (「添加」 + title); 「上传简历」 is a group whose box holds a click area and a hidden,
  * uncaptioned file input; a select is div.phoenix-select > ul > li > input with the shown value in a span beside the li;
  * the school box is .phoenix-auto-complete-container, whose suggestions arrive in a layer a moment after typing.
+ * An entry's delete (read 2026-12-18 from the same script, chunk pc-form-ChannelForm, and beisen-phoenix's Popconfirm):
+ * drawn only while the group has more than one entry, as a row after the entry's form and outside it — a box that takes
+ * the click, holding an svg and a span 「删除」. An entry nothing was put into goes at once; any other asks first in a
+ * popover at the end of <body> (.phoenix-popover > … > .phoenix-popconfirm, 「是否要删除该组信息？」, buttons 「否」 「是」),
+ * which stays in the page, hidden, once it is answered 「否」.
  */
-const BEISEN22 = `<!doctype html><meta charset="utf-8"><div class="sc-a1">
+const BEISEN22 = `<!doctype html><meta charset="utf-8"><style>.sc-ae{position:relative;height:22px}.sc-ue{position:absolute;right:0;top:-12px;height:22px;display:flex}.phoenix-popover{position:absolute;left:300px;top:60px}.phoenix-popover-hidden{display:none}</style><div class="sc-a1">
 <div class="sc-w1"><div class="sc-y1" id="g1">上传简历</div><div class="sc-x1"><div class="sc-ku"><div class="sc-tu" onclick="this.nextElementSibling.click()"><div class="sc-zu"><span class="sc-ru">拖拽或点击上传简历，我们帮你快速解析~</span></div><span class="sc-au">支持doc、docx、pdf格式文件上传，最大不超过50M</span></div><input type="file" style="display:none"></div></div></div>
 <div class="sc-w1"><div class="sc-y1" id="g2">个人信息</div><div class="sc-x1" id="person"></div></div>
 <div class="sc-w1"><div class="sc-y1" id="g3">教育经历</div><div class="sc-d1">请从最高学历填起</div><div class="sc-x1" id="edu"></div></div>
 <div class="sc-w1"><div class="sc-y1" id="g4">家庭成员</div><div class="sc-x1" id="family"></div></div>
 </div>
 <script>
-const item = (label, control) => '<div class="form-item form-item--phoenix"><div class="form-item__title form-item__title--right"><label class="form-item__text">' + label + '</label></div><div class="form-item__control">' + control + '</div></div>';
+const item = (label, control) => '<div class="form-item form-item--phoenix"><div class="form-item__title form-item__title--right">' + (label === "姓名" ? '<a class="form-item__required"><i class="icon-cus-bitian">*</i></a>' : "") + '<label class="form-item__text">' + label + '</label></div><div class="form-item__control">' + control + '</div></div>';
 const text = '<div class="phoenix-input"><input class="phoenix-input__input" type="text" placeholder="请输入"></div>';
 const select = '<div class="phoenix-unmodeled-layer block"><div class="phoenix-select phoenix-select--editable"><div class="phoenix-select__placeHolder">请选择</div><ul class="phoenix-select__content"><li class="phoenix-select__inputWrapper"><input class="phoenix-select__input" value=""></li></ul></div></div>';
 const school = '<div class="phoenix-auto-complete-container"><div class="phoenix-unmodeled-layer">' + text + '</div></div>';
@@ -107,9 +112,29 @@ function wire(e) {
 }
 wire(entry("person", item("姓名", text) + item("照片", '<input type="file" accept="image/*" style="display:none">') + item("政治面貌", select)));
 wire(entry("family", item("姓名", text) + item("关系", text) + item("职务", text)));
-function addEdu() { document.getElementById("g3_addButton")?.remove(); const e = entry("edu", item("学校名称", school) + item("学历", select)); wire(e);
-  e.insertAdjacentHTML("beforeend", '<div class="sc-oe" id="g3_addButton"><div class="sc-se"><svg width="14" height="14"><title>icon/添加</title></svg><span class="sc-le">添加教育经历</span></div></div>');
-  document.getElementById("g3_addButton").onclick = addEdu; }
+const button = (kind, t) => '<div class="phoenix-popconfirm__footerButton"><div class="phoenix-button"><div class="phoenix-button__wraper phoenix-button__wraper--small phoenix-button__wraper--' + kind + '"><div class="phoenix-button__content">' + t + '</div></div></div></div>';
+function ask(e) {
+  if (e.pop) return e.pop.querySelector(".phoenix-popover").classList.remove("phoenix-popover-hidden");
+  e.pop = document.createElement("div"); e.pop.style.cssText = "position:absolute;top:0;left:0;width:100%";
+  e.pop.innerHTML = '<div><div class="phoenix-popover phoenix-popover-clearPadding phoenix-popover-placement-top"><div class="phoenix-popover-content"><div class="phoenix-popover-arrow"></div><div class="phoenix-popover-inner" role="tooltip"><div class="content-box"><div class="phoenix-popconfirm">'
+    + '<div class="phoenix-popconfirm__contentScrollWrapper"><div class="phoenix-popconfirm__content"><span class="phoenix-popconfirm__messageIcon"></span><span class="phoenix-popconfirm__message">是否要删除该组信息？</span><div class="phoenix-popconfirm__description"></div></div></div>'
+    + '<div class="phoenix-popconfirm__footer">' + button("normal", "否") + button("primary", "是") + '</div></div></div></div></div></div></div>';
+  const [no, yes] = e.pop.querySelectorAll(".phoenix-button__wraper");
+  no.onclick = () => e.pop.querySelector(".phoenix-popover").classList.add("phoenix-popover-hidden"); yes.onclick = () => drop(e);
+  document.body.appendChild(e.pop);
+}
+const drop = (e) => { e.pop?.remove(); e.remove(); drawEdu(); };
+// what the group draws around its entries: 「添加」 in the last one, a delete row in each once there are two
+function drawEdu() {
+  document.querySelectorAll("#edu .sc-ae, #g3_addButton").forEach((x) => x.remove());
+  const all = Array.from(document.getElementById("edu").children);
+  for (const e of all) { if (all.length < 2) break;
+    e.firstElementChild.insertAdjacentHTML("beforeend", '<div class="sc-ae"><div class="sc-ue"><div class="sc-de"><svg class="icon" viewBox="0 0 1024 1024" width="18" height="18"><path d="M0 0h900v900z"></path></svg></div><span class="sc-he">删除</span></div></div>');
+    e.querySelector(".sc-ue").onclick = () => Array.from(e.querySelectorAll("input")).some((i) => i.value) ? ask(e) : drop(e); }
+  all[all.length - 1].insertAdjacentHTML("beforeend", '<div class="sc-oe" id="g3_addButton"><div class="sc-se"><svg width="14" height="14"><title>icon/添加</title></svg><span class="sc-le">添加教育经历</span></div></div>');
+  document.getElementById("g3_addButton").onclick = addEdu;
+}
+function addEdu() { wire(entry("edu", item("学校名称", school) + item("学历", select))); drawEdu(); }
 addEdu();
 </script>`;
 
@@ -165,6 +190,8 @@ describe.skipIf(!CHROME)("platform replicas", { retry: process.env.CI ? 2 : 0 },
     let form = await readForm();
     expect(form.fields.map((f) => [f.section, f.label, f.type, f.entry])).toEqual([["上传简历", "", "file", -1], ["个人信息", "姓名", "text", 0], ["个人信息", "照片", "file", 0], ["个人信息", "政治面貌", "dropdown", 0],
       ["教育经历", "学校名称", "dropdown", 0], ["教育经历", "学历", "dropdown", 0], ["家庭成员", "姓名", "text", 0], ["家庭成员", "关系", "text", 0], ["家庭成员", "职务", "text", 0]]);
+    // the required mark sits in the item's title, beside the caption: read for the box under it, and for no other
+    expect(form.fields.filter((f) => f.required).map((f) => [f.section, f.label])).toEqual([["个人信息", "姓名"], ["家庭成员", "姓名"]]);
     // the résumé goes into the uncaptioned input under 「上传简历」 — also when no heading had been read
     const files = form.fields.filter((f) => f.type === "file");
     expect(resumeInput(files)).toBe(files[0]);
@@ -187,5 +214,16 @@ describe.skipIf(!CHROME)("platform replicas", { retry: process.env.CI ? 2 : 0 },
     // a school the site does not list, on a tenant that takes a typed name
     expect(await choose(page, by("学校名称", 1), "北山学院")).toBe("");
     expect((await readForm()).fields.filter((f) => f.label === "学校名称").map((f) => f.value)).toEqual(["东海科技大学(南京)", "北山学院"]);
+    // an entry's own delete: one nothing was put into goes at once; one with something in it asks, and goes on 「是」
+    const s = { config: { vault: "" } } as any; // no run here: nothing is kept
+    expect(await addEntry(page, "教育经历", 2, count)).toBe(true);
+    expect(await removeEntry(s, "教育经历", 2)).toEqual({ ok: true, left: 2, reason: "" });
+    // the person had asked for both and answered 「否」: two confirmations are still in the page, hidden, and the one
+    // that opens now is not the later of them
+    for (const n of [0, 1]) { await page.locator("#edu .sc-ue").nth(n).click(); await page.locator(".phoenix-popover:visible .phoenix-button__content", { hasText: "否" }).click(); }
+    expect(await removeEntry(s, "教育经历", 0)).toEqual({ ok: true, left: 1, reason: "" });
+    expect((await readForm()).fields.filter((f) => f.label === "学校名称").map((f) => f.value)).toEqual(["北山学院"]);
+    // the group's only entry has no delete: said so, and not as something the person could do on the page instead
+    expect(await removeEntry(s, "教育经历", 0)).toEqual({ ok: false, left: 1, reason: expect.stringContaining("只有这一段") });
   }, 90_000);
 });

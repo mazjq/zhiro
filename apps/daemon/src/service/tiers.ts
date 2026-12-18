@@ -21,6 +21,16 @@ export type AgentMode = "default" | "conservative";
 
 export const agentMode = (s: Services): AgentMode => (s.config.agent?.mode === "conservative" ? "conservative" : "default");
 export const maxWritesPerTurn = (s: Services): number => s.config.agent?.maxWritesPerTurn ?? 10;
+/**
+ * Filling the open form: not held to the write budget, and not counted by it — one form is dozens of boxes, none of
+ * them submitted and each one set again at will; what is guarded there is a wrong box and a loop (the person,
+ * 2026-12-09: 「防止的应该是误填、死循环，而不是有能填的不填」; 2026-12-18: 「网申填写不受『十分钟十条』限制」).
+ * These four and no other: opening an address in the logged-in browser (apply.open) and starting a run, which uploads
+ * the résumé (apply.start), are not filling a form.
+ */
+export const FORM_FILLING = ["apply.read", "apply.set", "apply.addEntry", "apply.removeEntry"];
+/** For a count over agent_action: `and <this>` leaves the form's rows out. */
+export const NOT_FORM_FILLING = `tool not in (${FORM_FILLING.map((t) => `'${t}'`).join(", ")})`;
 
 const IN_FLIGHT = new Set(["submitted", "in_process", "closed"]);
 

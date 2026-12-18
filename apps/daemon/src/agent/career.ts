@@ -6,7 +6,7 @@ import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { ResearchRun, LIMITS } from "./research-run.js";
 import { callTool, listContracts, type Services, HUMAN_ONLY } from "../registry.js";
 import type { Llm } from "../llm.js";
-import { maxWritesPerTurn, type AgentActionT } from "../service/tiers.js";
+import { maxWritesPerTurn, FORM_FILLING, type AgentActionT } from "../service/tiers.js";
 
 /**
  * What the model sees of a tool result. Empty fields go, long text (a JD) is clipped per field, so a listing of 18
@@ -151,7 +151,7 @@ export class CareerAgent {
         // ⑤ past the per-turn budget every write becomes a card, so a bulk request is confirmed once as a whole
         const out: any = await callTool(c.name, inp as Static<TSchema>, { kind: "agent", via: "career", overflow: this.turn.writes >= maxWritesPerTurn(this.s) }, this.s);
         if (out?.proposal) this.turn.proposals.push(out.proposal);
-        if (out?.action) { this.turn.actions.push(out.action); this.turn.writes++; }
+        if (out?.action) { this.turn.actions.push(out.action); if (!FORM_FILLING.includes(c.name)) this.turn.writes++; } // filling the open form does not use the budget up
         this.run?.afterCall(c.name.replace(/\./g, "_"), inp, out);
         return { content: [{ type: "text" as const, text: forModel(out) }], details: out };
       },

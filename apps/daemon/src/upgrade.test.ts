@@ -9,7 +9,7 @@ import { census, fileDigests, preUpgradeBackups, recoverUpgrade, rollbackVault, 
 import { zipRead } from "./service/zip.js";
 import { Domain } from "./service/domain.js";
 import { counts } from "./service/export.js";
-import { upsertFact } from "./service/profile.js";
+import { upsertFact, listFacts } from "./service/profile.js";
 
 const LOCK = { release() {} }; // test directories nobody else opens
 const FIXTURES = resolve(import.meta.dirname, "..", "test", "fixtures");
@@ -171,6 +171,32 @@ describe("an upgrade cut short during the switch comes back to one state", () =>
     renameSync(join(dir, "jobos.db"), backup); renameSync(backup, join(dir, "elsewhere.db")); // original and backup both missing
     expect(() => recoverUpgrade(dir)).toThrow(/认不出来/);
     expect(existsSync(cand)).toBe(true);
+  });
+});
+
+describe("a company's answer saved before a 基本信息 card's key took the company in", () => {
+  it("gets its key when the database is opened, and nothing else changes: then a general card is made beside it and the company's next answer lands on it", () => {
+    const db = openDb(join(mkdtempSync(join(tmpdir(), "zhiro-rekey-")), "jobos.db"));
+    const old = upsertFact(db, { kind: "basic", data: { field: "职业规划", value: "在示例甲做控制算法", company: "示例甲科技（南京）" } }, "本人确认").fact;
+    const other = upsertFact(db, { kind: "basic", data: { field: "政治面貌", value: "群众" } }, "本人确认").fact;
+    db.prepare("update fact set dedup_key = '职业规划' where id = ?").run(old.id); // as the earlier version keyed it: the field alone
+    const rows = () => db.prepare("select * from fact order by id").all() as Record<string, unknown>[];
+    const before = rows();
+    new Domain(db);
+    expect(rows()).toEqual(before.map((r) => (r.id === old.id ? { ...r, dedup_key: "职业规划示例甲科技南京" } : r)));
+    const general = upsertFact(db, { kind: "basic", data: { field: "职业规划", value: "先做三年算法" } }, "本人确认");
+    expect(general.created).toBe(true);
+    const again = upsertFact(db, { kind: "basic", data: { field: "职业规划", value: "又答了一次", company: "示例甲科技（南京）" } }, "本人确认");
+    expect([again.created, again.fact.id]).toEqual([false, old.id]);
+    expect(listFacts(db, { kind: "basic" }).items.map((f) => [f.id, f.data.value]).sort()).toEqual([[old.id, "在示例甲做控制算法"], [other.id, "群众"], [general.fact.id, "先做三年算法"]].sort());
+    // a card whose new key is already another's is left alone; opening again changes nothing
+    const twin = upsertFact(db, { kind: "basic", data: { field: "为什么选择我司", value: "方向对口", company: "示例乙电子" } }, "本人确认").fact;
+    db.prepare("update fact set dedup_key = '为什么选择我司' where id = ?").run(twin.id);
+    db.prepare("insert into fact(id, kind, data_json, statement, grade, dedup_key, created_at, updated_at) select 'second', kind, data_json, statement, grade, '为什么选择我司示例乙电子', created_at, updated_at from fact where id = ?").run(twin.id);
+    const held = rows();
+    new Domain(db);
+    expect(rows()).toEqual(held);
+    db.close();
   });
 });
 

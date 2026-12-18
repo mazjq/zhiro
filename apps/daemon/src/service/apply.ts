@@ -84,7 +84,14 @@ export async function activePage(): Promise<Page> {
   return pages[pages.length - 1];
 }
 
-/** `local` is the field's number inside its own frame; the element carries it as data-jobos-i so the filler can find it again. */
+/**
+ * `local` is the box's own number; the element carries it as data-jobos-i so the filler can find it again. It is an
+ * identity, not a position: the box keeps it for as long as its element is in the page, a new box gets a number never
+ * given before, and a number whose box is gone (or no longer a box) finds nothing. Numbered by position at every read,
+ * an entry added or taken out — by the site's résumé parser, by the person, by apply.addEntry — moved every later
+ * number while the run, apply.set and what the run remembers of its own writing still used the old ones, and a value
+ * went into another box (a real form, 2026-12-09).
+ */
 /** `entry`: which entry of a repeated block (教育背景 / 实习经历 …) the field sits in, -1 outside one. */
 /** `accept`: what a file input takes (its accept attribute), "" when it does not say. */
 export interface FormField { index: number; local: number; frame: string; section: string; label: string; type: string; required: boolean; options: string[]; value: string; placeholder: string; name: string; disabled?: boolean; entry?: number; accept?: string }
@@ -94,7 +101,7 @@ export interface FormField { index: number; local: number; frame: string; sectio
  * wrapper of the common UI kits (Ant Design, Element, Arco — what Moka / 北森 / company sites are built with), a
  * preceding table cell, then placeholder. Custom dropdowns are recognised by role / class, their options only if rendered.
  */
-const READ_FORM = () => {
+const READ_FORM = (floor: number) => {
   const text = (el: Element | null | undefined) => (el?.textContent ?? "").replace(/\s+/g, " ").replace(/[*＊:：]/g, "").trim();
   // off-screen helper inputs (clipboard / focus traps parked at left:-9999px) are not part of the form
   const visible = (el: Element) => { const r = (el as HTMLElement).getBoundingClientRect(); const s = getComputedStyle(el as HTMLElement); return r.width > 3 && r.height > 3 && r.right + window.scrollX > 0 && r.bottom + window.scrollY > 0 && s.visibility !== "hidden" && s.display !== "none"; };
@@ -104,7 +111,7 @@ const READ_FORM = () => {
   const LABEL = ".form-item__text, .ant-form-item-label, .el-form-item__label, .arco-form-item-label, [class^='title-'], [class*=' title-'], [class*='field-title'], [class*='fieldTitle'], [class*='label'], [class*='Label'], label";
   // the field wrapper, skipping the inner "control" / "content" boxes whose class names also contain form-item
   // (Ant Design .ant-form-item-control, Element .el-form-item__content)
-  const itemOf = (el: Element): Element | null => { let it = el.closest(ITEM); while (it && /(form-item-control|form-item__content|FormItem-control)/i.test(it.className?.toString() ?? "")) it = it.parentElement?.closest(ITEM) ?? null; return it; };
+  const itemOf = (el: Element): Element | null => { let it = el.closest(ITEM); while (it && /(form-item-control|form-item__content|form-item__control|FormItem-control)/i.test(it.className?.toString() ?? "")) it = it.parentElement?.closest(ITEM) ?? null; return it; };
   // option and button words ("是" / "否" / "无" / "请选择") are never a field's caption; kept in step with OPTION_WORD below
   const OPTION_WORD = /^(无|否|是|有|没有|请选择|选择|男|女|确定|取消|添加|删除)$/;
   const SECTION = ".createFormSection-title,h1,h2,h3,h4,h5,legend,[class*='blockTitle'],[class*='block-title'],[class*='section-title'],[class*='sectionTitle'],[class*='group-title'],[class*='groupTitle'],[class*='module-title']";
@@ -159,8 +166,12 @@ const READ_FORM = () => {
   const required = (el: Element) => { const item = itemOf(el); return (el as HTMLInputElement).required || item?.getAttribute("req") === "1" || el.getAttribute("aria-required") === "true" || !!el.closest(".is-required, [class*='required']") || !!item?.querySelector(".ant-form-item-required, [class*='required']") || /[*＊]/.test(item?.querySelector(LABEL)?.textContent ?? ""); };
   const out: any[] = [];
   const seen = new Set<Element>();
+  // which number an element has is remembered beside the page (it survives the element being hidden for a while); the
+  // attribute is on the boxes of this read only, so whatever looks for stamped elements sees these and no others
+  const w = window as any, ids: WeakMap<Element, number> = (w.__jobosIds ??= new WeakMap());
+  let next = Math.max(floor, w.__jobosNext ?? 0); // the floor: numbers given in this frame before the page was replaced
   document.querySelectorAll("[data-jobos-i]").forEach((e) => e.removeAttribute("data-jobos-i"));
-  const stamp = (el: Element) => { el.setAttribute("data-jobos-i", String(out.length)); return out.length; };
+  const stamp = (el: Element) => { let i = ids.get(el); if (i === undefined) { i = next++; ids.set(el, i); } el.setAttribute("data-jobos-i", String(i)); return i; };
   // Moka: every entry of a block is an apply-fields-* wrapper inside apply-block-*; its position is the entry number
   // 飞书: .createFormSection-formList > .resumeEditForm-item, one per entry
   const entryOf = (el: Element) => {
@@ -200,8 +211,12 @@ const READ_FORM = () => {
     }
   }
   for (const el of Array.from(document.querySelectorAll("[role='combobox']:not(input), [contenteditable='true']"))) push(el, el.getAttribute("contenteditable") ? "textarea" : "dropdown", [], text(el));
-  return { title: document.title, url: location.href, fields: out, submitButtons: Array.from(document.querySelectorAll("button, input[type=submit], [role=button]")).map((b) => text(b)).filter((s) => /提交|投递|确认投递|submit|apply/i.test(s)).slice(0, 5) };
+  w.__jobosNext = next;
+  return { title: document.title, url: location.href, fields: out, next, submitButtons: Array.from(document.querySelectorAll("button, input[type=submit], [role=button]")).map((b) => text(b)).filter((s) => /提交|投递|确认投递|submit|apply/i.test(s)).slice(0, 5) };
 };
+
+/** No box number below this is given again, also after the page is replaced. */
+let nextLocal = 0;
 
 export async function readForm(): Promise<{ title: string; url: string; fields: FormField[]; submitButtons: string[] }> {
   const page = await activePage();
@@ -212,16 +227,30 @@ export async function readForm(): Promise<{ title: string; url: string; fields: 
     // calls; that helper does not exist inside the page, so give it one. Vitest compiles differently and never hit this —
     // `pnpm --filter @zhiro/daemon check:apply` runs the same read under tsx.
     const within = <T,>(p: Promise<T>) => Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error("读取页面超时")), 15_000))]);
-    const r = await within(frame.evaluate("globalThis.__name = globalThis.__name || ((f) => f)").then(() => frame.evaluate(READ_FORM))).catch((e) => {
+    const r = await within(frame.evaluate("globalThis.__name = globalThis.__name || ((f) => f)").then(() => frame.evaluate(READ_FORM, nextLocal))).catch((e) => {
       // sub-frames (ads, detached, cross-origin) may simply not answer; a failure in the page itself must be seen
       if (main) throw new DomainError("READ_FAILED", `读取页面失败：${String(e?.message ?? e).split("\n")[0]}`);
       return null;
     });
     if (!r) continue;
+    nextLocal = Math.max(nextLocal, r.next);
     for (const f of r.fields) fields.push({ ...f, index: fields.length, frame: frame === page.mainFrame() ? "" : frame.url() });
     r.submitButtons.forEach((s: string) => submit.add(s));
   }
   return { title: await page.title(), url: page.url(), fields, submitButtons: [...submit] };
+}
+
+/**
+ * These boxes give their numbers up: read again they get new ones, and the old ones find nothing. For a section an
+ * entry was just taken out of — a page may keep the elements and move the remaining entries' contents up through them
+ * (北森 draws an entry not yet saved by its position), and a number read before would then be another entry's box.
+ */
+export async function retireBoxes(fields: FormField[]): Promise<void> {
+  const page = await activePage();
+  for (const frame of page.frames()) {
+    const locals = fields.filter((f) => f.frame === (frame === page.mainFrame() ? "" : frame.url())).map((f) => f.local);
+    if (locals.length) await frame.evaluate((locals) => { for (const i of locals) { const e = document.querySelector(`[data-jobos-i="${i}"]`); if (e) { (window as any).__jobosIds?.delete(e); e.removeAttribute("data-jobos-i"); } } }, locals).catch(() => {});
+  }
 }
 
 // ---------- mapping: which fact card answers which field
@@ -271,19 +300,22 @@ const ABROAD = /海外|境外|留学|国外/;
 /** Words of an option or a button, never a question: a field "labelled" so was read wrong (READ_FORM keeps its own copy). */
 export const OPTION_WORD = /^(无|否|是|有|没有|请选择|选择|男|女|确定|取消|添加|删除)$/;
 export const normLabel = (s: string) => s.replace(/[（(][^）)]*[）)]/g, "").replace(/[*＊:：\s]/g, "").replace(/^(您的|你的|请输入|请填写|请选择)/, "").trim();
-// 「是否接受意向城市调剂」 is a yes / no question, not the city (it got 「南京」 on 大疆, 2026-10-14)
-export const canonOf = (label: string) => (/是否/.test(label) ? "" : CANON.find(([re]) => re.test(normLabel(label)))?.[1] ?? "");
+// 「是否接受意向城市调剂」 is a yes / no question, not the city (it got 「南京」 on 大疆, 2026-10-14).
+// 「证明人联系方式」 asks for someone else's: it got the person's own phone (2026-12-09)
+const SOMEONE_ELSE = /证明人|推荐人|内推人|联系人|导师|辅导员/;
+export const canonOf = (label: string) => (/是否/.test(label) || SOMEONE_ELSE.test(label) ? "" : CANON.find(([re]) => re.test(normLabel(label)))?.[1] ?? "");
 
 /** A question about the company or the post asked: its answer is for that company (「为什么选择我司」「对岗位的理解」). */
 export const COMPANY_ASKED = /我司|贵司|贵公司|本公司|公司|集团|为什么|为何|原因|动机|了解|认识|看法|理解|加入|应聘|岗位|职位|部门|业务|产品|项目组/;
 /**
- * May an answer the person typed on a form, kept under that form's own label, be copied into this company's form? An
- * answer to a question about the company only where it was given (one learned before answers carried their company is
- * not copied at all); anything else anywhere, long or short — 补充信息 / 在校职务 are the same text on every form
+ * May an answer the person typed on a form, kept under that form's own label, be copied into this company's form? A
+ * card that names a company only into that company's form, whatever it answers (a 职业规划 written for one employer:
+ * the person, 2026-12-09); an answer to a question about the company that names none (learned before answers carried
+ * their company) not at all; anything else anywhere, long or short — 补充信息 / 在校职务 are the same text on every form
  * (replayed on the first library's 15 saved forms: a length rule held back only such self-descriptions).
  */
 export const reusableAnswer = (label: string, learnedAt: string | undefined, company: string | undefined): boolean =>
-  !COMPANY_ASKED.test(label) || (!!learnedAt && !!company && learnedAt === company);
+  learnedAt ? learnedAt === company : !COMPANY_ASKED.test(label);
 
 export interface Mapped extends FormField { factKey: string; proposed: string; source: string; status: "可填" | "由你填写" | "不代填" | "画像里没有" | "上传文件" | "已有内容" | "多段"; how: "规则" | "模型" | "文档" | "" }
 
@@ -315,10 +347,19 @@ function valueFor(facts: any[], key: string, section: string, ref?: Reference | 
     const edu = facts.filter((x) => x.kind === "education" && x.data.school);
     return edu.length ? { value: edu.some((e) => !/[\u4e00-\u9fff]/.test(e.data.school)) ? "是" : "否", source: "由教育经历推出" } : { value: "", source: "" };
   }
+  if (key === "basic.出生年月") {
+    // the profile may hold the month (from a résumé) and the full date (answered on a form) as two cards: a box that
+    // says 年月 gets the month, any other the full date — a calendar of days could not be set from the month (2026-12-09)
+    const born = facts.filter((x) => x.kind === "basic" && ["出生年月", "出生日期", "生日"].includes(normLabel(x.data.field ?? "")));
+    const day = (x: any) => /\d{4}\D+\d{1,2}\D+\d{1,2}/.test(x.data.value ?? "");
+    const hit = (/年月/.test(section.split("|")[1] ?? "") ? born.find((x) => !day(x)) : born.find(day)) ?? born[0];
+    return { value: hit?.data.value ?? "", source: hit ? `基本信息 · ${hit.grade}` : "" };
+  }
   if (kind === "basic" || kind === "pref") {
     // the 意向 cards the recommenders use are named 城市 / 行业; a form asks 期望城市 / 期望行业
     const names = [field, ...(field === "期望城市" ? ["城市"] : field === "期望行业" ? ["行业"] : [])];
-    const hits = facts.filter((x) => (x.kind === "basic" || x.kind === "preference") && names.includes(normLabel(x.data.field ?? "")));
+    const named = facts.filter((x) => (x.kind === "basic" || x.kind === "preference") && names.includes(normLabel(x.data.field ?? "")));
+    const hits = named.some((x) => x.data.company) ? [named.find((x) => x.data.company)!] : named; // the card written for this company, where there is one
     return { value: hits.map((h) => h.data.value).join("、"), source: hits.length ? `${hits[0].kind === "basic" ? "基本信息" : "意向"} · ${hits[0].grade}` : "" };
   }
   if (kind === "education") {
@@ -376,7 +417,9 @@ key 只能取：${LLM_KEYS.join(" / ")}。publication/patent/project/experience/
  * `company`: whose form this is — an answer to a question about another company is not copied here.
  */
 export async function mapFields(db: Db, llm: Llm | undefined, fields: FormField[], ref?: Reference | null, company?: string): Promise<Mapped[]> {
-  const facts = listFacts(db).items;
+  const all = listFacts(db).items;
+  // another company's card is not read here at all; this company's own comes before a general one (valueFor)
+  const facts = all.filter((f) => !(f.kind === "basic" || f.kind === "preference") || !f.data.company || f.data.company === company);
   const out: Mapped[] = fields.map((f) => ({ ...f, factKey: "", proposed: "", source: "", status: "画像里没有", how: "" }));
   const open: Mapped[] = [];
   const others = othersRows(fields.map((f) => f.label));
@@ -384,6 +427,7 @@ export async function mapFields(db: Db, llm: Llm | undefined, fields: FormField[
     const label = normLabel(m.label || m.placeholder || m.name);
     if (m.type === "file") { m.status = "上传文件"; continue; }
     if (m.disabled) { m.status = "不代填"; continue; } // locked by the site (account-level or parsed): not ours to change
+    if (SENSITIVE.test(label)) { m.status = "不代填"; continue; } // before 「多段」: a 证件号 inside an entry is no more ours to fill than one outside
     if ((m.entry ?? -1) >= 0 && blockKind(m.section)) { m.status = "多段"; continue; } // an entry of 教育背景 / 实习经历 …: filled record by record (apply-blocks)
     if (/手机|电话/.test(label) && m.type === "dropdown") { m.status = "不代填"; continue; } // the +86 box beside the number
     if (SENSITIVE.test(label) || peopleSection(m.section) || others.has(i)) { m.status = "不代填"; continue; }
@@ -392,7 +436,10 @@ export async function mapFields(db: Db, llm: Llm | undefined, fields: FormField[
     const fromDoc = refAnswer(ref, label);
     if (fromDoc && !/^(姓名|电话|邮箱)$/.test(canonOf(label))) { m.factKey = `ref.${fromDoc.key}`; m.how = "文档"; continue; }
     const eduBlock = /教育|学历|学校|education/i.test(m.section);
-    const eduHit = NOT_EDU.test(label) ? undefined : EDU.find(([re]) => re.test(label));
+    // 「专业与课程」 under 培训经历 is that training's, not the degree's major (2026-12-09)
+    // not a form's own title read as the section (「2027届实习生招聘报名表」): 学校 / 学历 / 专业 there are the person's own
+    const otherList = !eduBlock && !FORM_TITLE.test(m.section) && /培训|工作|实习|项目|获奖|奖项|证书|社团|实践/.test(m.section);
+    const eduHit = NOT_EDU.test(label) || otherList ? undefined : EDU.find(([re]) => re.test(label));
     // 「取得毕业证时间」「毕业时间」 in 个人信息 ask about the highest degree too
     const edu = eduHit && (eduBlock || ["school", "degree", "major"].includes(eduHit[1]) || (eduHit[1] === "end" && /毕业|学位/.test(label))) ? eduHit : undefined;
     const canon = canonOf(label);
@@ -400,9 +447,10 @@ export async function mapFields(db: Db, llm: Llm | undefined, fields: FormField[
     else if (canon) { m.factKey = `${PERSONAL_CHOICE.test(label) ? "pref" : "basic"}.${canon}`; m.how = "规则"; }
     else if (PERSONAL_CHOICE.test(label)) { m.factKey = `pref.${label}`; m.how = "规则"; }
     // anything the user answered once under this very label: on any site, except an answer about a company, only at that company
-    else if (label && facts.some((f) => (f.kind === "basic" || f.kind === "preference") && normLabel(f.data.field ?? "") === label)) {
-      const f = facts.find((x) => (x.kind === "basic" || x.kind === "preference") && normLabel(x.data.field ?? "") === label)!;
-      if (reusableAnswer(label, f.data.company, company)) { m.factKey = `basic.${label}`; m.how = "规则"; }
+    else if (label && all.some((f) => (f.kind === "basic" || f.kind === "preference") && normLabel(f.data.field ?? "") === label)) {
+      const same = (x: any) => (x.kind === "basic" || x.kind === "preference") && normLabel(x.data.field ?? "") === label;
+      const mine = facts.filter(same), f = mine.find((x) => x.data.company) ?? mine[0] ?? all.find(same)!;
+      if (mine.length && reusableAnswer(label, f.data.company, company)) { m.factKey = `basic.${label}`; m.how = "规则"; }
       else { m.status = "由你填写"; m.source = f.data.company ? `上次在「${f.data.company}」答过这一题，是答那家公司的，这次请你自己写` : "以前答过这一题，但这是问公司的题，要按公司写，这次请你自己写"; }
     }
     else if (!eduBlock && /经历|经验|项目|实习|工作|获奖|论文|专利/.test(m.section)) { m.factKey = /项目/.test(m.section) ? "project" : /获奖/.test(m.section) ? "award" : /论文|专利/.test(m.section) ? "publication" : "experience"; m.how = "规则"; }
