@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { WorkflowDef } from "../service/workflow.js";
 import { sources, sourceFor, covers } from "./readers/index.js";
 import { FIELDS, guessColumns, tableToListings, type Columns, type Table } from "./sheet.js";
@@ -5,6 +6,8 @@ import { httpContext, failedOffline } from "./http.js";
 import { ingest, recordFailedRun, type IngestResult, type Listed } from "./ingest.js";
 import { incompleteWhy, type DataContext, type SourceConfig } from "./types.js";
 import { saveSources } from "./subscriptions.js";
+import { alsoOf, readMerged, settle } from "./merge-tables.js";
+import { companyKey } from "./catalog.js";
 
 /** Why a career site could not be read, as one of a few words a person or an agent can act on (ADR-041). */
 export const SYNC_REASONS: Record<string, string> = {
@@ -53,6 +56,17 @@ export function shrunk(db: DataContext["db"], configId: string, found: number): 
   return settled ? "" : `SHRUNK: 这次读到 ${found} 个岗位，上次是 ${good.found} 个；先不关岗位，下次还是这么多再按新的来`;
 }
 
+/** A company by any name on record: what tells two tables' rows are about the same one. */
+function companiesOf(db: DataContext["db"]): (name: string) => string {
+  const by = new Map<string, string>();
+  for (const c of db.prepare("select id, name, aliases from company").all() as { id: string; name: string; aliases: string }[]) {
+    let also: string[] = [];
+    try { also = JSON.parse(c.aliases || "[]"); } catch { /* none */ }
+    for (const n of [...also, c.name]) by.set(companyKey(n), c.id);
+  }
+  return (name) => { const k = companyKey(name); return by.get(k) ?? k; };
+}
+
 /** Pull one subscription now and file what it returned. A failure is recorded as a run of its own. */
 export async function runSource(ctx: DataContext, configId: string, opts: { quiet?: boolean } = {}): Promise<{ ok: true; result: IngestResult; listed: Listed } | { ok: false; error: string }> {
   const cfg = ctx.sources.find((c) => c.id === configId);
@@ -71,7 +85,10 @@ export async function runSource(ctx: DataContext, configId: string, opts: { quie
   try {
     const held = ctx.db.prepare("select p.jd_text d from source_listing l join position p on p.id = l.position_id where l.provider = ? and l.external_id = ? limit 1");
     const have = (id: string) => (held.get(src.id, id) as { d: string } | undefined)?.d.trim() || undefined;
-    const listings = await src.fetch({ ...cfg, ...learned }, { ...httpContext(log, undefined, stats), learn: (p) => Object.assign(learned, p), have });
+    const reading = { ...httpContext(log, undefined, stats), learn: (p: Partial<SourceConfig>) => { Object.assign(learned, p); }, have };
+    const companyOf = src.table ? companiesOf(ctx.db) : companyKey, merged = src.table && alsoOf(cfg).length ? await readMerged(src, cfg, reading, join(ctx.vault, "tables"), companyOf) : null;
+    const listings = merged ? merged.listings : await src.fetch({ ...cfg, ...learned }, reading);
+    if (src.table) settle(listings, companyOf);
     const read = cost();
     if (Object.entries(learned).some(([k, v]) => cfg[k] !== v)) {
       log(`${cfg.id}: 记下 ${JSON.stringify(learned)}`);
@@ -83,10 +100,11 @@ export async function runSource(ctx: DataContext, configId: string, opts: { quie
     if (!listings.length && !cfg.discover && !cfg.keywords?.length) throw new Error(src.table ? "EMPTY_TABLE: 表格读到了，但没有一行能成岗位（没有公司、已过截止、或届次对不上的行都不算）" : "ZERO_POSTS: 官网读到了，但一个岗位都没有");
     Object.assign(progress, { stage: "filing", done: 0, total: listings.length });
     await new Promise((ok) => setImmediate(ok)); // a page asking right now sees 「比对入库」 before the one short transaction
-    const partial = incompleteWhy(listings), less = src.table && !partial ? shrunk(ctx.db, cfg.id, listings.length) : "";
+    const partial = incompleteWhy(listings), less = src.table && !merged && !partial ? shrunk(ctx.db, cfg.id, listings.length) : "";
     if (partial) log(`${cfg.id}: 没读完（${partial}），这次不关岗位`);
     if (less) log(`${cfg.id}: ${less}`);
-    const { listed, ...result } = ingest(ctx, ctx.vault, src.id, cfg.id, listings, { closeUnseen: true, complete: !partial && !less, error: less, ...read });
+    if (merged?.note) log(`${cfg.id}: ${merged.note}`);
+    const { listed, ...result } = ingest(ctx, ctx.vault, src.id, cfg.id, listings, { closeUnseen: true, complete: !partial && !less, error: less || merged?.note || "", ...read });
     // a batch fires it once at the end instead of after every site; a read that found the same posts as yesterday
     // changed nothing worth re-matching the pool for (most of the ~3,000 daily reads: 2026-10-13, 357 of 2,984 brought a new post)
     if (!opts.quiet && (result.positionsNew || result.positionsClosed)) ctx.onDataChanged?.();
@@ -113,7 +131,7 @@ export function listSources(ctx: DataContext) {
     const runs = ctx.db.prepare("select started_at, found, new_positions, complete, error from scan_run where config_id = ? order by started_at desc limit 10").all(c.id) as any[];
     const r = runs[0], firstOk = runs.findIndex((x) => !x.error);
     return {
-      id: c.id, source: c.source, name: c.name ?? "", url: c.url ?? "", enabled: c.enabled !== false, everyHours: c.everyHours ?? 24, auto: c.auto === true,
+      id: c.id, source: c.source, name: c.name ?? "", url: c.url ?? "", enabled: c.enabled !== false, everyHours: c.everyHours ?? 24, auto: c.auto === true, ...(alsoOf(c).length ? { also: alsoOf(c).map((t) => ({ url: t.url, name: t.name ?? "" })) } : {}),
       lastRun: r ? { at: r.started_at, found: r.found, newPositions: r.new_positions, complete: !!r.complete, error: r.error } : null,
       // health from what the runs themselves say: when it last worked, how many times in a row it has not, and why
       health: { lastOkAt: (runs[firstOk]?.started_at ?? null) as string | null, failures: firstOk < 0 ? runs.length : firstOk, reason: r?.error ? reasonOf(r.error) : "" },

@@ -15,13 +15,14 @@ import { BUILTIN_COLUMNS, listingsFromTable, tableToListings, type Columns, type
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const PAGE = 3000;
 
-export function parseBaseUrl(url: string): { origin: string; base: string; table: string; view: string } | null {
+/** `base` is empty for a /wiki/ link: which table stands behind that page is asked when it is read. `table` may be too: the first one. */
+export function parseBaseUrl(url: string): { origin: string; base: string; wiki?: string; table: string; view: string } | null {
   try {
     const u = new URL(url);
-    const m = /^\/base\/([A-Za-z0-9]+)/.exec(u.pathname);
-    const table = u.searchParams.get("table");
-    if (!/\.(feishu\.cn|larksuite\.com)$/.test(u.hostname) || !m || !table) return null;
-    return { origin: u.origin, base: m[1], table, view: u.searchParams.get("view") ?? "" };
+    const m = /^\/(base|wiki)\/([A-Za-z0-9]+)/.exec(u.pathname);
+    const table = u.searchParams.get("table") ?? "", wiki = m?.[1] === "wiki";
+    if (!/\.(feishu\.cn|larksuite\.com)$/.test(u.hostname) || !m || (!wiki && !table)) return null;
+    return { origin: u.origin, base: wiki ? "" : m[2], ...(wiki ? { wiki: m[2] } : {}), table, view: u.searchParams.get("view") ?? "" };
   } catch { return null; }
 }
 
@@ -67,11 +68,11 @@ export function rowsToListings(fieldMap: FieldMap, recordMap: RecordMap, cfg: { 
 
 export const feishuBase: Source = {
   id: "feishu-base",
-  name: "飞书多维表格", input: "公开的 feishu.cn/base/…?table=… 链接", aggregate: true,
+  name: "飞书多维表格", input: "公开的 feishu.cn/base/…?table=… 或 feishu.cn/wiki/… 链接", aggregate: true,
   mode: "pull",
   describe: "飞书多维表格（公开链接，匿名读取）：按订阅里存的列对应读成岗位，没有对应时按内置 17 列格式；按届次过滤，跳过已截止的行",
   detect: (url) => !!parseBaseUrl(url),
-  siteKey: (url) => { const u = parseBaseUrl(url)!; return `${u.base}/${u.table}`; },
+  siteKey: (url) => { const u = parseBaseUrl(url)!; return `${u.wiki ?? u.base}/${u.table}`; },
   async table(config, ctx) {
     const { fieldMap, records } = await readBase(config.url ?? "", (m) => ctx.log(`feishu-base ${config.id}: ${m}`), ctx.signal);
     return toTable(fieldMap, records);
@@ -82,17 +83,23 @@ export const feishuBase: Source = {
 /** Any public Bitable: its fields and all rows (also used to read a 专精特新 list the user keeps in a sheet). */
 export async function readBase(url: string, log: (m: string) => void = () => {}, signal?: AbortSignal): Promise<{ fieldMap: FieldMap; records: RecordMap }> {
   const u = parseBaseUrl(url);
-  if (!u) throw new Error(`BAD_URL: 需要 https://<tenant>.feishu.cn/base/<token>?table=…，收到 ${url}`);
+  if (!u) throw new Error(`BAD_URL: 需要 https://<tenant>.feishu.cn/base/<token>?table=… 或 /wiki/<token>，收到 ${url}`);
   const cookie = await anonymousCookies(url, signal);
-  const api = `${u.origin}/space/api/v1/bitable/${u.base}`;
-  const get = async (path: string) => {
-    const res = await fetch(api + path, { signal: signal ?? AbortSignal.timeout(90_000), headers: { cookie, "user-agent": UA, referer: `${u.origin}/base/${u.base}` } });
+  const ask = async (path: string) => {
+    const res = await fetch(u.origin + path, { signal: signal ?? AbortSignal.timeout(90_000), headers: { cookie, "user-agent": UA, referer: url } });
     const j = (await res.json()) as any;
     if (j.code !== 0) throw new Error(`FAILED: 飞书接口 ${j.code}：${j.msg}`);
     return j.data;
   };
-  const q = `tableID=${u.table}&viewID=${u.view}`;
-  const head = unzip((await get(`/clientvars?${q}&recordLimit=1&ondemandLimit=1&needBase=false&viewLazyLoad=true&openType=0`)).table);
+  let base = u.base;
+  if (u.wiki) {
+    const node = await ask(`/space/api/wiki/v2/tree/get_node/?wiki_token=${u.wiki}&expand_shortcut=true`);
+    if (node?.obj_type !== 8) throw new Error("BAD_URL: 这个飞书页面不是多维表格（文档或电子表格还读不了）");
+    base = node.obj_token;
+  }
+  const get = (path: string) => ask(`/space/api/v1/bitable/${base}${path}`);
+  const head = unzip((await get(`/clientvars?tableID=${u.table}&viewID=${u.view}&recordLimit=1&ondemandLimit=1&needBase=false&viewLazyLoad=true&openType=0`)).table);
+  const q = `tableID=${u.table || head.meta?.id}&viewID=${u.view || (u.table ? "" : head.currentView || head.views?.[0] || "")}`;
   const total: number = head.meta?.recordsNum ?? 0;
   const records: RecordMap = {};
   for (let offset = 0; offset < Math.max(total, 1); offset += PAGE) {

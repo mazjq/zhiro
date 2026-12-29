@@ -509,7 +509,7 @@ export const tools = {
     input: Type.Object({}),
     output: Type.Object({
       kinds: Type.Array(Type.Object({ id: Type.String(), mode: Type.String(), describe: Type.String() })),
-      configured: Type.Array(Type.Object({ id: Type.String(), source: Type.String(), name: Type.String(), url: Type.String(), enabled: Type.Boolean(), everyHours: Type.Number(), auto: Type.Boolean({ description: "系统为你关心的公司自动接入的官方招聘页" }), lastRun: Type.Union([Type.Object({ at: Type.String(), found: Type.Number(), newPositions: Type.Number(), complete: Type.Boolean(), error: Type.String() }), Type.Null()]), health: Type.Optional(Type.Object({ lastOkAt: Type.Union([Type.String(), Type.Null()]), failures: Type.Number({ description: "连续失败次数（最近 10 次内）" }), reason: Type.String() })), running: Type.Optional(Type.Object({ stage: Type.Union([Type.Literal("reading"), Type.Literal("filing")], { description: "reading = 正在读来源；filing = 正在和库里比对、写入变了的" }), since: Type.String(), done: Type.Number({ description: "已读的行数（读表时）；0 = 来源没报" }), total: Type.Number({ description: "共多少行（读表时）或这次读到的条数（入库时）；0 = 不知道" }) }, { description: "这个订阅此刻正在更新时才有" })) })),
+      configured: Type.Array(Type.Object({ id: Type.String(), source: Type.String(), name: Type.String(), url: Type.String(), enabled: Type.Boolean(), everyHours: Type.Number(), auto: Type.Boolean({ description: "系统为你关心的公司自动接入的官方招聘页" }), also: Type.Optional(Type.Array(Type.Object({ url: Type.String(), name: Type.String() }), { description: "并在这个订阅里一起读的其他表" })), lastRun: Type.Union([Type.Object({ at: Type.String(), found: Type.Number(), newPositions: Type.Number(), complete: Type.Boolean(), error: Type.String() }), Type.Null()]), health: Type.Optional(Type.Object({ lastOkAt: Type.Union([Type.String(), Type.Null()]), failures: Type.Number({ description: "连续失败次数（最近 10 次内）" }), reason: Type.String() })), running: Type.Optional(Type.Object({ stage: Type.Union([Type.Literal("reading"), Type.Literal("filing")], { description: "reading = 正在读来源；filing = 正在和库里比对、写入变了的" }), since: Type.String(), done: Type.Number({ description: "已读的行数（读表时）；0 = 来源没报" }), total: Type.Number({ description: "共多少行（读表时）或这次读到的条数（入库时）；0 = 不知道" }) }, { description: "这个订阅此刻正在更新时才有" })) })),
     }),
     effects: READ,
     execution: "sync",
@@ -541,16 +541,16 @@ export const tools = {
   "source.add": defineTool({
     name: "source.add",
     description: "新增一个订阅（写入 jobos.yaml），之后每天自动拉取。给一个招聘页或表格的链接，自动识别类型：招聘站（Moka、北森等）、飞书多维表格的公开链接、CSV 链接、本机 CSV 文件的路径。表格按 columns 读；不给 columns 时自动认列，认不出公司列会报 BAD_TABLE（先用 source.preview 看）。同一个站点或同一张表只会有一个订阅。",
-    input: Type.Object({ url: Type.String(), name: Type.String(), cohort: Type.Optional(Type.String()), batch: Type.Optional(Type.String()), everyHours: Type.Optional(Type.Number({ default: 24 })), columns: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "表格的列对应：字段 → 表头名。字段：company（公司，必需）、positions（岗位）、deadline（截止）、applyUrl（投递链接）、noticeUrl（公告链接）、cities（工作地点）、degree（学历）、major（专业）、cohort（届次）、batch（批次）、companyType（企业类型）、industry（行业）、source（信息来源）" })) }),
+    input: Type.Object({ url: Type.String(), name: Type.String(), cohort: Type.Optional(Type.String()), batch: Type.Optional(Type.String()), everyHours: Type.Optional(Type.Number({ default: 24 })), into: Type.Optional(Type.String({ description: "并进哪个已有的表格订阅（它的 id）：几张内容重叠的表这样接，读取时先合成一张，同一次招聘只留一份，后加的表只补空缺和补新招聘；不给就是单独一个订阅" })), columns: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "表格的列对应：字段 → 表头名。字段：company（公司，必需）、positions（岗位）、deadline（截止）、applyUrl（投递链接）、noticeUrl（公告链接）、cities（工作地点）、degree（学历）、major（专业）、cohort（届次）、batch（批次）、companyType（企业类型）、industry（行业）、source（信息来源）" })) }),
     output: Type.Object({ id: Type.String(), source: Type.String() }),
     effects: WRITE,
     execution: "sync",
-    errors: ["UNSUPPORTED_URL", "BAD_TABLE", "NOT_PUBLIC", "FILE_NOT_FOUND"],
+    errors: ["UNSUPPORTED_URL", "BAD_TABLE", "NOT_PUBLIC", "FILE_NOT_FOUND", "NOT_FOUND"],
   }),
   "source.remove": defineTool({
     name: "source.remove",
     description: "删除一个订阅：停止它的每日拉取，并清掉只由它带来、且没有被关注或申请过的岗位（关注过、申请过的保留）。id 取自 source.list。",
-    input: Type.Object({ id: Type.String({ description: "jobos.yaml sources[].id" }) }),
+    input: Type.Object({ id: Type.String({ description: "jobos.yaml sources[].id" }), url: Type.Optional(Type.String({ description: "只去掉并在这个订阅里的一张表（它的链接，见 source.list 的 also）；它独有的岗位在下次更新时关闭" })) }),
     output: Type.Object({ id: Type.String(), name: Type.String(), droppedCampaigns: Type.Number() }),
     effects: { localWrite: true, externalAction: false, dataEgress: false, reversible: false },
     execution: "sync",

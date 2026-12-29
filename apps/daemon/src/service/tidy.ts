@@ -133,6 +133,9 @@ export function dropOrphanCampaigns(s: Services, only?: string): number {
 export function tidyPool(s: Services): { droppedCampaigns: number; merged: { from: string; into: string }[] } {
   const db = s.domain.db;
   const droppedCampaigns = dropOrphanCampaigns(s);
+  // a sentence a sheet puts in every row's 专业 cell is no requirement (sheet.ts fillerOf leaves it out now; a post keeps
+  // what it was once given): cleared where thousands of posts carry the very same long one
+  for (const t of ["position", "campaign"]) db.prepare(`update ${t} set major_req = '' where major_req in (select major_req from ${t} where length(major_req) >= 15 group by major_req having count(*) > 2000)`).run();
 
   const merged: { from: string; into: string }[] = [];
   const official = db.prepare("select 1 from campaign where company_id = ? and source_grade = '官方' limit 1");

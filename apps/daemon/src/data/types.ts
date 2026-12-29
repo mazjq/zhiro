@@ -84,6 +84,8 @@ export interface SourceConfig {
   enabled?: boolean;
   /** a table subscription: which column is read as what (data/sheet.ts Columns); absent = the built-in 17-column layout */
   columns?: Record<string, string>;
+  /** tables read together with this one and merged into it before anything is filed (merge-tables.ts) */
+  also?: { url: string; name?: string; columns?: Record<string, string> }[];
   [k: string]: unknown;
 }
 

@@ -33,6 +33,8 @@ export function parseDeadline(text: string): { closesAt: string | null; kind: "d
   if (/招满|长期|滚动|持续|尽快|随时/.test(t)) return { closesAt: null, kind: /滚动|持续|尽快|随时/.test(t) ? "rolling" : "until_filled" };
   const m = t.match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/);
   if (m) return { closesAt: `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`, kind: "date" };
+  const short = /^(\d{2})\.(\d{1,2})\.(\d{1,2})$/.exec(t); // 26.1.31
+  if (short) return { closesAt: `20${short[1]}-${short[2].padStart(2, "0")}-${short[3].padStart(2, "0")}`, kind: "date" };
   const md = t.match(/(\d{1,2})月(\d{1,2})日?/);
   if (md) {
     const y = new Date().getFullYear();
@@ -138,13 +140,34 @@ function splitOutside(s: string, sep: RegExp): string[] {
   return out;
 }
 
+/**
+ * The graduation years a cohort cell names: 2027届、27届、2026、2027届, a range (26届-29届). Null when it names none it
+ * can tell (不限届, empty): such a row is open to everyone as far as anyone knows.
+ */
+export function cohortsOf(s: string): number[] | null {
+  const t = s.normalize("NFKC").replace(/[－—–~～至]/g, "-"), year = (x: string) => 2000 + (Number(x) % 100);
+  const range = /(?<!\d)((?:20)?\d{2})届?\s*-\s*((?:20)?\d{2})届/.exec(t);
+  if (range && year(range[1]) < year(range[2])) return Array.from({ length: year(range[2]) - year(range[1]) + 1 }, (_, i) => year(range[1]) + i);
+  const out = [...new Set([...t.matchAll(/(?<!\d)(?:20)?([23]\d)(?=届|、|,|\/|\s|$)/g)].map((m) => 2000 + Number(m[1])))].sort();
+  return out.length ? out : null;
+}
+
+/** A sentence that stands in most rows of the 专业 column says nothing about any of them (「不清楚对应岗位的看文档第八点」). */
+const MOST = 0.5, SENTENCE = 15;
+function fillerOf(table: Table, column: string | undefined): string {
+  if (!column || table.rows.length < 50) return "";
+  const n = new Map<string, number>();
+  for (const r of table.rows) { const v = r.get(column).trim(); if (v.length >= SENTENCE) n.set(v, (n.get(v) ?? 0) + 1); }
+  return [...n].find(([, c]) => c > table.rows.length * MOST)?.[0] ?? "";
+}
+
 const mailIn = (s: string) => /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(s)?.[0].toLowerCase() ?? "";
 /**
  * Where an application goes: the address behind the cell, else its text — but the e-mail a person sees in the cell wins
  * over another one behind it. A cell copied from another row keeps that row's link (2026-12-28: 90 of 1,954 e-mail
  * cells of one table), and a résumé would go to another company.
  */
-function applyTo(text: string, link: string): string {
+export function applyTo(text: string, link: string): string {
   const seen = mailIn(text);
   return seen && link && mailIn(link) !== seen ? `mailto:${seen}` : link || text;
 }
@@ -156,19 +179,20 @@ function applyTo(text: string, link: string): string {
  */
 export function tableToListings(table: Table, columns: Columns, cfg: { cohort?: string; name?: string }, today = new Date().toISOString().slice(0, 10), publisher = "汇总表"): Listing[] {
   const get = (row: TableRow, f: Field, want?: "text" | "link") => (columns[f] ? row.get(columns[f]!, want) : "");
-  const wantCohort = (cfg.cohort ?? "").replace(/\D/g, "");
+  const wantCohort = cohortsOf(cfg.cohort ?? "")?.[0] ?? cohortsOf(`${cfg.cohort ?? ""}届`)?.[0], filler = fillerOf(table, columns.major);
   const split = splitCell;
   const out: Listing[] = [];
   for (const row of table.rows) {
     const company = get(row, "company").trim();
     const cohort = get(row, "cohort");
-    if (!company || (wantCohort && columns.cohort && !cohort.includes(wantCohort))) continue;
+    if (!company || (wantCohort && columns.cohort && !(cohortsOf(cohort)?.includes(wantCohort) ?? !/往届/.test(cohort)))) continue;
     const deadlineText = get(row, "deadline");
     const dl = parseDeadline(deadlineText);
     if (dl.closesAt && dl.closesAt < today) continue;
     const batch = get(row, "batch"), sourceText = get(row, "source");
     const noticeUrl = get(row, "noticeUrl", "link") || get(row, "noticeUrl");
     const applyUrl = applyTo(get(row, "applyUrl"), get(row, "applyUrl", "link"));
+    const major = get(row, "major").trim() === filler ? "" : get(row, "major");
     const titles = split(get(row, "positions")).slice(0, 40);
     const g = gradeFromSource(sourceText, noticeUrl);
     // a table with no ids of its own: the row is the company's row for that batch
@@ -177,7 +201,7 @@ export function tableToListings(table: Table, columns: Columns, cfg: { cohort?: 
       out.push({
         externalId: `${rowId}|${title}`, url: applyUrl || noticeUrl, noticeUrl, title, company,
         companyType: get(row, "companyType"), industry: get(row, "industry"),
-        locations: split(get(row, "cities")), deadlineText, degreeReq: get(row, "degree"), majorReq: get(row, "major"),
+        locations: split(get(row, "cities")), deadlineText, degreeReq: get(row, "degree"), majorReq: major,
         cohort, batch, kind: /博士/.test(batch + title) ? "博士专项" : /实习/.test(batch) ? "实习" : "校招",
         publisher: cfg.name || publisher, grade: (g === "官方" ? "聚合" : g) as Listing["grade"],
         isOriginal: false, confidence: 0.7,
@@ -189,14 +213,19 @@ export function tableToListings(table: Table, columns: Columns, cfg: { cohort?: 
 
 /** What a table reader's `fetch` is: the table, read by the subscription's own mapping (the built-in one when it has none). */
 export function listingsFromTable(table: Table, cfg: SourceConfig, publisher: string): Listing[] {
-  const columns = (cfg.columns as Columns | undefined) ?? BUILTIN_COLUMNS;
+  return tableToListings(table, columnsOf(table, cfg.columns as Columns | undefined), cfg, undefined, publisher);
+}
+
+/** The mapping a table is read by, once every column it names is known to be there. */
+export function columnsOf(table: Table, own: Columns | undefined): Columns {
+  const columns = own ?? BUILTIN_COLUMNS;
   if (!columns.company || !table.headers.includes(columns.company)) throw new Error(`NO_COMPANY_COLUMN: 表里没有「${columns.company ?? "公司"}」这一列（现有的列：${table.headers.slice(0, 12).join("、")}）`);
   // a column that is gone was renamed (or the table was rebuilt): read on without it and every row would come out as other
   // posts — the ones filed before would all close. Someone has to say which column it is now.
-  const needed = cfg.columns ? (Object.keys(columns) as Field[]) : (["positions"] as Field[]);
+  const needed = own ? (Object.keys(columns) as Field[]) : (["positions"] as Field[]);
   const gone = needed.filter((f) => columns[f] && !table.headers.includes(columns[f]!));
   if (gone.length) throw new Error(`COLUMN_GONE: 表里找不到${gone.map((f) => `「${columns[f]}」（${FIELDS[f]}）`).join("、")}这${gone.length > 1 ? "几" : "一"}列了，可能改了名（现有的列：${table.headers.slice(0, 20).join("、")}）`);
-  return tableToListings(table, columns, cfg, undefined, publisher);
+  return columns;
 }
 
 /** CSV text as a table: the first row names the columns. */

@@ -10,7 +10,7 @@ import { notify } from "./service/feishu.js";
 import { configFile, updateConfig } from "./config.js";
 import { reachesOutside } from "./maintenance.js";
 import { emit } from "./events.js";
-import { runSource, listSources, addSource, removeSource, previewSource, isLocalPath, type Columns } from "./data/index.js";
+import { runSource, listSources, addSource, removeSource, removeAlso, previewSource, isLocalPath, type Columns } from "./data/index.js";
 import { sourceFor, campaignKey, companyKey, aggregateSql, type DataContext, type SourceConfig } from "./data/index.js";
 
 /** Same tenant = same host + same first two path segments (Moka /campus-recruitment/<org>/<site>, 北森 <tenant>.zhiye.com). */
@@ -340,6 +340,7 @@ const handlers: { [N in ToolName]: Handler<N> } = {
     } catch (e) { throw coded(e); }
   },
   "source.remove": (i, _a, s) => {
+    if (i.url) return { id: i.id, name: removeAlso(dataOf(s), i.id, i.url).name ?? "", droppedCampaigns: 0 };
     const cfg = removeSource(dataOf(s), i.id);
     const droppedCampaigns = dropOrphanCampaigns(s, i.id);
     poolDirty(); s.onDataChanged?.();

@@ -45,6 +45,10 @@ entries condense what still holds.
   saved; a local file is handed over by the person, never picked by an agent without a confirm card. A column that is no
   longer there stops the read, and a table that suddenly lost three posts in ten closes nothing until a later read
   confirms its new size (2026-12-29: a renamed post column would have closed every post the table had brought).
+- **D-37 · Tables that repeat each other are merged when they are read, not after they are filed** (`also` in the
+  subscription, `data/merge-tables.ts`): the first table's rows stay, later ones fill blanks and add what it lacks. Each
+  table keeps its last good copy, used when it cannot be read or suddenly shrinks. Measured on three sheets of one
+  season: subscribed one by one 24,891 batches with about 12,000 posts there twice, merged 16,072.
 - **D-15 · A subscription that exists is always pulled**; failures are retried on schedule and shown, not silently
   dropped.
 - **D-16 · Ingest is incremental**: unchanged rows are only marked as seen; an unchanged table is not snapshotted again.
