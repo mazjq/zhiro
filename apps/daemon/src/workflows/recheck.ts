@@ -4,7 +4,7 @@ import type { WorkflowDef } from "../service/workflow.js";
 import type { Services } from "../services.js";
 import { now } from "../db.js";
 import { httpContext } from "../data/index.js";
-import { fetchArticle, extractNotice, noticeToListings } from "../service/extract.js";
+import { fetchArticle, extractNotice, noticeToListings, loadImages, POSTER_TEXT } from "../service/extract.js";
 import { ingest, recordFailedRun, failedOffline } from "../data/index.js";
 
 /**
@@ -24,10 +24,10 @@ export function captureRecheck(s: Services): WorkflowDef {
         if (!/^https?:\/\//.test(url)) return { type: "done" };
         const every = ((s.config as any).recheck?.everyHours ?? 72) * 3600_000;
         const next = () => new Date(Date.now() + every).toISOString();
-        let text = "", title = "";
+        let text = "", title = "", images: string[] = [];
         try {
           const a = await fetchArticle(url, httpContext());
-          text = a.text; title = a.title;
+          text = a.text; title = a.title; images = a.images;
         } catch (e: any) {
           // this machine is off the network: the page is not 「不可达」, it was not asked. Again in an hour.
           if (await failedOffline(String(e?.message ?? e))) return { type: "sleep", until: new Date(Date.now() + 3600_000).toISOString(), checkpoint: { ...checkpoint } };
@@ -45,7 +45,10 @@ export function captureRecheck(s: Services): WorkflowDef {
         }
         if (checkpoint?.hash && s.llm) {
           try {
-            const ex = await withPurpose("capture.recheck", campaignId, () => extractNotice(s.llm!, text, url, title));
+            // a notice on posters is read from them again, as it was the first time: from the text alone only its title is left
+            const posters = text.trim().length < POSTER_TEXT && images.length > 0, pics = posters ? await loadImages(images, httpContext()) : [];
+            if (posters && !pics.length && text.trim().length < 200) throw new Error("正文在图片上，图片没有取到");
+            const ex = await withPurpose("capture.recheck", campaignId, () => extractNotice(s.llm!, text, url, title, pics));
             if (ex.isRecruitment && ex.company) ingest(s.domain, s.config.vault, "capture", campaignId, noticeToListings(ex, url, "capture"));
           } catch (e: any) {
             if (e?.code === "BUDGET_DEFERRED") throw e; // waits; the page is read again then (B18 / budget/)

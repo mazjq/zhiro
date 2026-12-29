@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { parseJsonWithRepair, contentText } from "@earendil-works/pi-ai";
 import type { Llm } from "../llm.js";
 import { type Listing, guardedFetch } from "../data/index.js";
 import type { SourceContext } from "../data/index.js";
 import { decodeQr, isHttpUrl } from "./qr.js";
+import { cutTall } from "./pictures.js";
 
 /** Article text extraction: mp.weixin (#js_content) first, then a generic tag-stripper. No readability dep (ponytail). */
 export interface Article { title: string; text: string; images: string[] }
@@ -13,30 +15,53 @@ export function articleText(html: string, url: string): Article {
     .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
     .replace(/[ \t]+/g, " ").replace(/\n\s*\n\s*\n+/g, "\n\n").trim();
   const title = strip(/<title>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").split(/[-|｜_]/)[0].trim().slice(0, 80);
-  const imagesIn = (seg: string) => Array.from(new Set(Array.from(seg.matchAll(/(?:data-src|src)="(https?:\/\/[^"]+?)"/g)).map((m) => m[1].replace(/&amp;/g, "&")).filter((u) => /mmbiz\.qpic\.cn|\.(?:png|jpe?g|webp)(?:\?|$)/i.test(u))));
+  // WeChat's pictures carry no file extension, so its hosts are known by name: any *.qpic.cn, not one of them — it moved
+  // articles from mmbiz. to mmecoa. in autumn 2026, and one poster in five was lost without a word. A layout may also
+  // carry a picture as a background (style="…url(&quot;…&quot;)").
+  const imagesIn = (seg: string) => [...new Set([...seg.matchAll(/(?:data-src|src)="(https?:\/\/[^"]+?)"|url\((?:&quot;|&#39;|['"])?(https?:\/\/[^)"'\s]+?)(?:&quot;|&#39;|['"])?\)/g)].map((m) => (m[1] ?? m[2]).replace(/&amp;/g, "&"))
+    .filter((u) => /^https?:\/\/[\w.-]+\.qpic\.cn\/|\.(?:png|jpe?g|webp)(?:\?|$)/i.test(u)))];
   if (/mp\.weixin\.qq\.com/.test(url)) {
     const t = /id="activity-name"[^>]*>([\s\S]*?)<\/h1>/.exec(html)?.[1];
     const start = html.indexOf('id="js_content"');
     const endCandidates = ['id="js_pc_qr_code"', 'class="rich_media_tool"', "</body>"].map((m) => html.indexOf(m, start)).filter((i) => i > start);
     const body = start >= 0 ? html.slice(start, endCandidates.length ? Math.min(...endCandidates) : undefined) : html;
-    return { title: t ? strip(t) : title, text: strip(body).replace(/^[^>]*>/, "").trim().slice(0, 40_000), images: imagesIn(body) };
+    return { title: t ? strip(t) : title, text: strip(body).replace(/^[^>]*>/, "").trim().slice(0, 40_000), images: start >= 0 ? imagesIn(body) : postedPictures(html) };
   }
   const main = /<(?:article|main)[^>]*>([\s\S]*?)<\/(?:article|main)>/i.exec(html)?.[1] ?? /<body[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
   return { title, text: strip(main).slice(0, 40_000), images: imagesIn(main) };
 }
 
-/** Download up to `max` images (each ≤ maxBytes) for vision extraction. Referer set for mmbiz CDN. */
-export async function loadImages(urls: string[], ctx: SourceContext, max = 8, maxBytes = 4_000_000, stats?: { failed: number }): Promise<{ data: string; mimeType: string; qr: string[] }[]> {
-  const out: { data: string; mimeType: string; qr: string[] }[] = [];
-  for (const u of urls.slice(0, max)) {
+/** A picture post (图片消息) has no article body: its pictures are in a list its script reads, each named more than once. */
+export function postedPictures(html: string): string[] {
+  const at = html.indexOf("picture_page_info_list");
+  return at < 0 ? [] : [...new Set([...html.slice(at, at + 80_000).matchAll(/cdn_url:\s*'(https?:\/\/[^']+qpic\.cn\/[^']+)'/g)].map((m) => m[1].replace(/&amp;/g, "&")))];
+}
+
+/** How much text a page must carry before its pictures are taken for decoration: below it, the notice is on the posters. */
+export const POSTER_TEXT = 600;
+export interface Picture { data: string; mimeType: string; qr: string[] }
+
+/**
+ * Up to `max` pictures of a page (each ≤ maxBytes) for something that can see, a tall poster cut into pieces one can
+ * read (pictures.ts). `stats.failed` counts what could not be had, and what was left over.
+ */
+export async function loadImages(urls: string[], ctx: SourceContext, max = 12, maxBytes = 8_000_000, stats?: { failed: number }): Promise<Picture[]> {
+  const out: Picture[] = [], seen = new Set<string>(); // the same picture under two addresses is given once
+  for (const u of urls) {
+    if (out.length >= max) { if (stats) stats.failed++; break; }
     try {
-      const res = await guardedFetch(u, { headers: { referer: "https://mp.weixin.qq.com/", "user-agent": "Mozilla/5.0" }, signal: ctx.signal });
+      const res = await guardedFetch(u, { headers: { ...(/\.qpic\.cn$/.test(new URL(u).hostname) ? { referer: "https://mp.weixin.qq.com/" } : {}), "user-agent": "Mozilla/5.0" }, signal: ctx.signal ?? AbortSignal.timeout(30_000) });
       const mime = res.headers.get("content-type")?.split(";")[0] ?? "";
       if (!res.ok || !/^image\/(png|jpeg|webp|gif)$/.test(mime)) { if (stats) stats.failed++; continue; }
       const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length > maxBytes) { if (stats) stats.failed++; continue; }
       if (buf.length < 2_000) continue; // an icon or a divider: nothing to read, nothing missed
-      out.push({ data: buf.toString("base64"), mimeType: mime, qr: decodeQr(buf, mime) });
+      const same = createHash("sha256").update(buf).digest("hex");
+      if (seen.has(same)) continue;
+      seen.add(same);
+      const pieces = cutTall(buf, mime);
+      if (stats && out.length + pieces.length > max) stats.failed++;
+      for (const p of pieces.slice(0, max - out.length)) out.push({ data: p.data.toString("base64"), mimeType: p.mimeType, qr: decodeQr(p.data, p.mimeType) });
     } catch { if (stats) stats.failed++; }
   }
   return out;
@@ -80,7 +105,7 @@ const SYSTEM = `你是校招简章抽取器。输入是一篇招聘公告的纯�
 export async function extractNotice(llm: Llm, text: string, url: string, title = "", images: { data: string; mimeType: string; qr?: string[] }[] = []): Promise<NoticeExtraction> {
   const model = llm.model();
   const qrs = Array.from(new Set(images.flatMap((im) => im.qr ?? [])));
-  const user = `来源 URL：${url}\n标题：${title}\n\n正文：\n${text.slice(0, 24_000)}${images.length ? `\n\n（正文很短，随附 ${images.length} 张公告图片，请从图片中读取招聘信息）` : ""}${qrs.length ? `\n\n图片中解出的二维码内容（可能是投递入口/网申链接/小程序）：\n${qrs.map((q) => "- " + q).join("\n")}` : ""}`;
+  const user = `来源 URL：${url}\n标题：${title}\n\n正文：\n${text.slice(0, 24_000)}${images.length ? `\n\n（正文很短，随附 ${images.length} 张公告图片（长图已从上到下切成几段，相邻两段略有重叠），请从图片中读取招聘信息）` : ""}${qrs.length ? `\n\n图片中解出的二维码内容（可能是投递入口/网申链接/小程序）：\n${qrs.map((q) => "- " + q).join("\n")}` : ""}`;
   const canSee = (model as any).input?.includes?.("image");
   const content: any[] = [{ type: "text", text: user }, ...(canSee ? images.map((im) => ({ type: "image", data: im.data, mimeType: im.mimeType })) : [])];
   const msg = await llm.models.completeSimple(model, { systemPrompt: SYSTEM, messages: [{ role: "user", content, timestamp: Date.now() }] }, { reasoning: "low" });

@@ -21,7 +21,7 @@ import { killTree, followedModel, noteModelRefused, afterStdout } from "./cli.js
 import { lowerPriority } from "../../budget/quiet.js";
 
 export type OneshotName = "claude" | "codex";
-export const ONESHOT_LIMITS = { wallMs: 120_000, idleMs: 60_000, maxStdout: 5_000_000, maxStderr: 20_000, maxImages: 8, maxImageBytes: 5_000_000 };
+export const ONESHOT_LIMITS = { wallMs: 120_000, idleMs: 60_000, maxStdout: 5_000_000, maxStderr: 20_000, maxImages: 12, maxImageBytes: 5_000_000 };
 const IMAGE_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
 /** Codex features that give it a way to act: commands, files, pictures, browsers, apps. */
 export const CODEX_TOOLS_OFF = ["shell_tool", "unified_exec", "view_image", "apps", "browser_use", "browser_use_external", "computer_use", "image_generation", "sleep_tool", "tool_suggest", "hooks", "goals"];

@@ -5,7 +5,7 @@ import type { Services } from "../services.js";
 import type { Llm } from "../llm.js";
 import { DomainError, NotFound } from "./errors.js";
 import { httpContext, guardedFetchTo } from "../data/index.js";
-import { articleText, fetchArticle, loadImages } from "./extract.js";
+import { articleText, fetchArticle, loadImages, postedPictures } from "./extract.js";
 import { readPage } from "./page-read.js";
 import { withPurpose } from "./usage.js";
 import { resolveFor, campaignSaying, loadContext } from "./deadlines.js";
@@ -53,10 +53,7 @@ export async function readNotice(s: Services, url: string): Promise<{ doc: Notic
   // the images of a page, with whether all could be had: a poster that did not load may be where the deadline is
   const images = async (urls: string[]) => {
     const stats = { failed: 0 };
-    // the same picture under two addresses (a picture post lists its pictures twice) is sent once
-    const seen = new Set<string>();
-    const pics = (await loadImages(urls, ctx, MAX_IMAGES * 2, 4_000_000, stats)).filter((p) => { const h = sha(p.data); return !seen.has(h) && !!seen.add(h); });
-    return { pics: pics.slice(0, MAX_IMAGES), all: stats.failed === 0 && urls.length <= MAX_IMAGES * 2 && pics.length <= MAX_IMAGES };
+    return { pics: await loadImages(urls, ctx, MAX_IMAGES, undefined, stats), all: stats.failed === 0 };
   };
   if (/^https?:\/\/mp\.weixin\.qq\.com\//i.test(url)) {
     try {
@@ -68,8 +65,7 @@ export async function readNotice(s: Services, url: string): Promise<{ doc: Notic
       const verified = /var verify_status = "(\d+)"/.exec(a.html)?.[1] === "2";
       const signature = (/var profile_signature = "([^"]*)"/.exec(a.html)?.[1] ?? "").trim();
       // a picture post (图片消息) keeps its pictures in picture_page_info_list, on another image host
-      const list = a.html.indexOf("picture_page_info_list");
-      const posted = list < 0 ? [] : [...new Set([...a.html.slice(list, list + 80_000).matchAll(/cdn_url:\s*'(https?:\/\/[^']+qpic\.cn\/[^']+)'/g)].map((m) => m[1].replace(/&amp;/g, "&")))];
+      const posted = postedPictures(a.html);
       const { pics, all } = await images([...a.images, ...posted.filter((u) => !a.images.includes(u))]);
       const doc = blank({ via: "wechat", title: a.title, text: a.text, account: id ? { id, name, verified, signature } : undefined, images: pics.map((p, n) => ({ n, hash: sha(p.data) })),
         complete: a.text.length < MAX_TEXT && all, status: a.text.trim() || pics.length ? "ok" : "empty" });
