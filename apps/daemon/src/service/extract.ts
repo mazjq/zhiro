@@ -112,7 +112,7 @@ export async function extractNotice(llm: Llm, text: string, url: string, title =
   const msg = await llm.models.completeSimple(model, { systemPrompt: SYSTEM, messages: [{ role: "user", content, timestamp: Date.now() }] }, { reasoning: "low" });
   const raw = contentText(msg.content).trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
   const ex = parseJsonWithRepair<Partial<NoticeExtraction>>(raw);
-  const qrUrl = qrs.find(isHttpUrl);
+  const qrUrl = qrs.find((q) => isHttpUrl(q) && !FOLLOW.test(q));
   return {
     isRecruitment: ex.isRecruitment !== false,
     company: (ex.company ?? "").trim(),
@@ -125,6 +125,9 @@ export async function extractNotice(llm: Llm, text: string, url: string, title =
   };
 }
 
+/** the code that follows a WeChat account: only WeChat opens it, and nobody applies there */
+const FOLLOW = /^https?:\/\/(mp\.)?weixin\.qq\.com\/r\//i;
+
 export function noticeToListings(ex: NoticeExtraction, url: string, sourceId: string): Listing[] {
   const grade = ex.publisherType === "企业官方" ? "官方" : ex.publisherType === "高校就业网" || ex.publisherType === "公众号转载" ? "校方转载" : "聚合";
   const host = (() => { try { return new URL(url).hostname; } catch { return "web"; } })();
@@ -133,7 +136,8 @@ export function noticeToListings(ex: NoticeExtraction, url: string, sourceId: st
   return positions.map((p, i) => ({
     ...base,
     externalId: `${url}#${i}`,
-    url: ex.applyUrl || url,
+    url: FOLLOW.test(ex.applyUrl) ? url : ex.applyUrl || url,
+    noticeUrl: url,
     title: p.title,
     locations: p.cities.length ? p.cities : ex.cities,
     description: p.jd,
