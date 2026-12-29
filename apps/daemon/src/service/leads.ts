@@ -45,7 +45,7 @@ export async function resolveLeads(s: Services, budget = s.config.leads?.dailyBu
   const results: { companyName: string; url: string; note: string; positions: number }[] = [];
   for (const l of todo) {
     try {
-      const r = await withPurpose("lead.resolve", l.companyId, () => capture(s.domain, s.config.vault, { url: l.url }, s.llm));
+      const r = await withPurpose("lead.resolve", l.companyId, () => capture(s.domain, s.config.vault, { url: l.url, companyName: l.companyName }, s.llm)); // whose page it is is known: a notice often does not say, and its title is no name
       results.push({ companyName: l.companyName, url: l.url, note: r.note, positions: r.positionIds.length });
     } catch (e: any) {
       if (e?.code === "BUDGET_DEFERRED") { if (results.some((r) => r.positions)) s.onDataChanged?.(); throw e; } // the run sleeps until the allowance allows
