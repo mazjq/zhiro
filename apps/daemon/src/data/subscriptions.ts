@@ -2,6 +2,7 @@ import { updateConfig } from "../config.js";
 import { sourceFor, covers, companyNo } from "./readers/index.js";
 import type { DataContext, SourceConfig } from "./types.js";
 import type { Columns } from "./sheet.js";
+import { alsoOf } from "./merge-tables.js";
 
 /**
  * Subscriptions: the user's configuration of a reader — `sources:` in <vault>/config/jobos.yaml. The file stays the
@@ -40,12 +41,19 @@ export function readsPostOf(ctx: DataContext, url: string): SourceConfig | undef
 }
 
 /** Subscribe to the site a URL points at. One subscription per site: a second link into the same site, into one part of a site read whole, or to a company whose list a subscription already reads, returns the existing one (was 155 duplicates). */
-export function addSource(ctx: DataContext, p: { url: string; name: string; cohort?: string; batch?: string; everyHours?: number; auto?: boolean; columns?: Columns }): { id: string; source: string } {
+export function addSource(ctx: DataContext, p: { url: string; name: string; cohort?: string; batch?: string; everyHours?: number; auto?: boolean; columns?: Columns; into?: string }): { id: string; source: string } {
   p = { ...p, url: p.url.trim() };
-  const src = sourceFor(p.url);
+  const src = sourceFor(p.url, true);
   if (!src) throw Object.assign(new Error(`UNSUPPORTED_URL: no pull source detects ${p.url}`), { code: "UNSUPPORTED_URL" });
-  const same = ctx.sources.find((c) => c.url && covers(c.url, p.url)) ?? readsPostOf(ctx, p.url);
+  const same = ctx.sources.find((c) => (c.url && covers(c.url, p.url)) || alsoOf(c).some((t) => covers(t.url, p.url))) ?? readsPostOf(ctx, p.url);
   if (same) return { id: same.id, source: same.source };
+  if (p.into) { // another table of the same kind: read with that one, and merged into it
+    const main = ctx.sources.find((c) => c.id === p.into);
+    if (!main) throw Object.assign(new Error(`NOT_FOUND: 没有这个订阅：${p.into}`), { code: "NOT_FOUND" });
+    if (!src.table || main.source !== src.id) throw Object.assign(new Error("BAD_TABLE: 只有同一种表格才能并到一个订阅里"), { code: "BAD_TABLE" });
+    saveSources(ctx, ctx.sources.map((c) => (c === main ? { ...c, also: [...alsoOf(c), { url: p.url, name: p.name, ...(p.columns ? { columns: p.columns } : {}) }] } : c)));
+    return { id: main.id, source: main.source };
+  }
   const base = `${src.id}-${p.name.replace(/[^\w一-鿿]+/g, "").slice(0, 20) || "src"}`;
   let id = base;
   for (let i = 2; ctx.sources.some((c) => c.id === id); i++) id = `${base}-${i}`;
@@ -54,6 +62,14 @@ export function addSource(ctx: DataContext, p: { url: string; name: string; coho
   ctx.sources.push(entry);
   ctx.onSourcesChanged?.();
   return { id, source: src.id };
+}
+
+/** Stop reading one of the tables merged into a subscription; what only it brought closes at the next read. */
+export function removeAlso(ctx: DataContext, id: string, url: string): SourceConfig {
+  const cfg = ctx.sources.find((c) => c.id === id), left = cfg && alsoOf(cfg).filter((t) => !covers(t.url, url));
+  if (!cfg || left!.length === alsoOf(cfg).length) throw Object.assign(new Error(`NOT_FOUND: 订阅 ${id} 里没有并入这张表`), { code: "NOT_FOUND" });
+  saveSources(ctx, ctx.sources.map((c) => (c === cfg ? { ...c, also: left!.length ? left : undefined } : c)));
+  return cfg;
 }
 
 /** Unsubscribe. What the subscription had brought in is the caller's to clear (the posts a person holds must stay). */

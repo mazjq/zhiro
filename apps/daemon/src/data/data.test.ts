@@ -51,11 +51,15 @@ describe("moka mapping", () => {
 });
 
 import { rowsToListings, parseBaseUrl } from "./readers/feishu-base.js";
+import { siteKeyOf, sourceFor } from "./readers/index.js";
 
 describe("feishu-base", () => {
   it("recognises a shared base link", () => {
     expect(parseBaseUrl("https://x.feishu.cn/base/AbC123?table=tbl1&view=vew1")).toEqual({ origin: "https://x.feishu.cn", base: "AbC123", table: "tbl1", view: "vew1" });
     expect(parseBaseUrl("https://x.feishu.cn/docx/AbC123")).toBeNull();
+    // a wiki page may be a written notice: a table only when someone adds it as one
+    const wiki = "https://x.feishu.cn/wiki/AbC123?from=from_copylink";
+    expect([sourceFor(wiki)?.id, sourceFor(wiki, true)?.id, siteKeyOf(wiki) === siteKeyOf("https://x.feishu.cn/wiki/AbC123")]).toEqual([undefined, "feishu-base", true]);
   });
   it("maps rows to listings: cohort filter, expired rows dropped, never graded 官方", () => {
     const fieldMap = {

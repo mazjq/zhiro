@@ -10,7 +10,7 @@ export { httpContext, publicUrl, isLocalPath, assertPublic, guardedFetch, guarde
 export { ingest, recordFailedRun, campaignUrl, releaseClaims, type IngestResult, type Listed } from "./ingest.js";
 export { importFeed, liveFeedConfigs, feedConfigId, checkManifest, cleanListing, signedPart, FEED_PROTOCOL, type FeedConfig, type FeedManifest, type FeedSub, type FeedResult } from "./feed.js";
 export { runSource, type Progress, listSources, previewSource, forgetPreviews, reasonOf, SYNC_REASONS, sourceScan, scheduleSources, wakeAfterUpgrade } from "./sync.js";
-export { addSource, readsPostOf, removeSource, saveSources } from "./subscriptions.js";
+export { addSource, readsPostOf, removeSource, removeAlso, saveSources } from "./subscriptions.js";
 export { parseCsv, parseDeadline, splitList, gradeFromSource, FIELDS, BUILTIN_COLUMNS, guessColumns, csvToTable, listingsFromTable, type Columns, type Table } from "./sheet.js";
 export { genericCompany, companyKey, sha, campaignKey, upsertCompany, upsertCampaign, upsertPosition, type CampaignInput, type PositionExtra } from "./catalog.js";
 // two readers lend a part of themselves to the layer above: any public Bitable (a name list), and a 51job page's links
