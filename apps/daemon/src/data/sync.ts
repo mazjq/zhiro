@@ -12,7 +12,7 @@ export const SYNC_REASONS: Record<string, string> = {
   BLOCKED: "被官网拦了（验证码或访问限制）", SCHEMA_CHANGED: "官网改版，读取方式要更新", DECRYPT_FAILED: "官网返回的数据解不开", ZERO_POSTS: "官网读到了，但一个岗位都没有",
   SITE_DOWN: "官网打不开", SITE_GONE: "招聘站已撤或换了地址", LINK_STALE: "链接指向的岗位已下线，要换成公司的招聘主页",
   ELSEWHERE: "这里只是宣传页，岗位在公司的另一个招聘系统上", FAILED: "读取失败", OFFLINE: "这台电脑现在连不上网",
-  NOT_PUBLIC: "表格没有公开，读不到", BAD_URL: "链接不是这类招聘站的地址", NO_COMPANY_COLUMN: "没认出哪一列是公司", EMPTY_TABLE: "表格读到了，但没有一行能成岗位", FILE_NOT_FOUND: "找不到这个文件",
+  NOT_PUBLIC: "表格没有公开，读不到", BAD_URL: "链接不是这类招聘站的地址", NO_COMPANY_COLUMN: "没认出哪一列是公司", COLUMN_GONE: "表格的列改了名，要重新对应", SHRUNK: "表格比上次少了三成以上，这次先不关岗位", EMPTY_TABLE: "表格读到了，但没有一行能成岗位", FILE_NOT_FOUND: "找不到这个文件",
 };
 /** The reasons that mean "look for the new address" (agent/relocate.ts). */
 export const MOVED = new Set(["SITE_GONE", "LINK_STALE", "ELSEWHERE"]);
@@ -37,6 +37,21 @@ export function reasonOf(error: string): string {
  */
 export interface Progress { stage: "reading" | "filing"; since: string; done: number; total: number }
 const running = new Map<string, Progress>();
+
+/**
+ * A table someone else keeps can lose half its rows overnight (a filter left on, a rebuild): taken at its word, every post
+ * in the missing rows closes. A read with less than 70% of the last good one's posts files what it has and closes
+ * nothing; when a read at least half a day later finds the table still that size, it is the table's new size and is
+ * believed. In 84 reads of the biggest table (2026-09…12) the largest drop from one day to the next was 4%.
+ */
+const SHRUNK_TO = 0.7, SHRUNK_FROM = 50, SAME_SIZE = 0.1, BELIEVE_AFTER_MS = 12 * 3600_000;
+export function shrunk(db: DataContext["db"], configId: string, found: number): string {
+  const good = db.prepare("select found, started_at at from scan_run where config_id = ? and complete = 1 and error = '' order by started_at desc limit 1").get(configId) as { found: number; at: string } | undefined;
+  if (!good || good.found < SHRUNK_FROM || found >= good.found * SHRUNK_TO) return ""; // a short list of one's own is edited by hand
+  const since = db.prepare("select found, started_at at from scan_run where config_id = ? and started_at > ? and error like 'SHRUNK:%' order by started_at").all(configId, good.at) as { found: number; at: string }[];
+  const settled = since.some((r) => Math.abs(r.found - found) <= r.found * SAME_SIZE && Date.now() - Date.parse(r.at) >= BELIEVE_AFTER_MS);
+  return settled ? "" : `SHRUNK: 这次读到 ${found} 个岗位，上次是 ${good.found} 个；先不关岗位，下次还是这么多再按新的来`;
+}
 
 /** Pull one subscription now and file what it returned. A failure is recorded as a run of its own. */
 export async function runSource(ctx: DataContext, configId: string, opts: { quiet?: boolean } = {}): Promise<{ ok: true; result: IngestResult; listed: Listed } | { ok: false; error: string }> {
@@ -68,9 +83,10 @@ export async function runSource(ctx: DataContext, configId: string, opts: { quie
     if (!listings.length && !cfg.discover && !cfg.keywords?.length) throw new Error(src.table ? "EMPTY_TABLE: 表格读到了，但没有一行能成岗位（没有公司、已过截止、或届次对不上的行都不算）" : "ZERO_POSTS: 官网读到了，但一个岗位都没有");
     Object.assign(progress, { stage: "filing", done: 0, total: listings.length });
     await new Promise((ok) => setImmediate(ok)); // a page asking right now sees 「比对入库」 before the one short transaction
-    const partial = incompleteWhy(listings);
+    const partial = incompleteWhy(listings), less = src.table && !partial ? shrunk(ctx.db, cfg.id, listings.length) : "";
     if (partial) log(`${cfg.id}: 没读完（${partial}），这次不关岗位`);
-    const { listed, ...result } = ingest(ctx, ctx.vault, src.id, cfg.id, listings, { closeUnseen: true, complete: !partial, ...read });
+    if (less) log(`${cfg.id}: ${less}`);
+    const { listed, ...result } = ingest(ctx, ctx.vault, src.id, cfg.id, listings, { closeUnseen: true, complete: !partial && !less, error: less, ...read });
     // a batch fires it once at the end instead of after every site; a read that found the same posts as yesterday
     // changed nothing worth re-matching the pool for (most of the ~3,000 daily reads: 2026-10-13, 357 of 2,984 brought a new post)
     if (!opts.quiet && (result.positionsNew || result.positionsClosed)) ctx.onDataChanged?.();

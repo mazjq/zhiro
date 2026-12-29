@@ -138,6 +138,17 @@ function splitOutside(s: string, sep: RegExp): string[] {
   return out;
 }
 
+const mailIn = (s: string) => /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(s)?.[0].toLowerCase() ?? "";
+/**
+ * Where an application goes: the address behind the cell, else its text — but the e-mail a person sees in the cell wins
+ * over another one behind it. A cell copied from another row keeps that row's link (2026-12-28: 90 of 1,954 e-mail
+ * cells of one table), and a résumé would go to another company.
+ */
+function applyTo(text: string, link: string): string {
+  const seen = mailIn(text);
+  return seen && link && mailIn(link) !== seen ? `mailto:${seen}` : link || text;
+}
+
 /**
  * Rows → listings, one per job title in a row. A row with no company is nobody's; a row whose deadline has passed has
  * nothing to apply to (and would triple the pool); with a cohort asked for, other cohorts are left out. A row that cites
@@ -157,7 +168,7 @@ export function tableToListings(table: Table, columns: Columns, cfg: { cohort?: 
     if (dl.closesAt && dl.closesAt < today) continue;
     const batch = get(row, "batch"), sourceText = get(row, "source");
     const noticeUrl = get(row, "noticeUrl", "link") || get(row, "noticeUrl");
-    const applyUrl = get(row, "applyUrl", "link") || get(row, "applyUrl");
+    const applyUrl = applyTo(get(row, "applyUrl"), get(row, "applyUrl", "link"));
     const titles = split(get(row, "positions")).slice(0, 40);
     const g = gradeFromSource(sourceText, noticeUrl);
     // a table with no ids of its own: the row is the company's row for that batch
@@ -180,6 +191,11 @@ export function tableToListings(table: Table, columns: Columns, cfg: { cohort?: 
 export function listingsFromTable(table: Table, cfg: SourceConfig, publisher: string): Listing[] {
   const columns = (cfg.columns as Columns | undefined) ?? BUILTIN_COLUMNS;
   if (!columns.company || !table.headers.includes(columns.company)) throw new Error(`NO_COMPANY_COLUMN: 表里没有「${columns.company ?? "公司"}」这一列（现有的列：${table.headers.slice(0, 12).join("、")}）`);
+  // a column that is gone was renamed (or the table was rebuilt): read on without it and every row would come out as other
+  // posts — the ones filed before would all close. Someone has to say which column it is now.
+  const needed = cfg.columns ? (Object.keys(columns) as Field[]) : (["positions"] as Field[]);
+  const gone = needed.filter((f) => columns[f] && !table.headers.includes(columns[f]!));
+  if (gone.length) throw new Error(`COLUMN_GONE: 表里找不到${gone.map((f) => `「${columns[f]}」（${FIELDS[f]}）`).join("、")}这${gone.length > 1 ? "几" : "一"}列了，可能改了名（现有的列：${table.headers.slice(0, 20).join("、")}）`);
   return tableToListings(table, columns, cfg, undefined, publisher);
 }
 

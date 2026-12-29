@@ -42,7 +42,9 @@ entries condense what still holds.
 - **D-13 · Sources do not overwrite each other.** Each source's statement is kept with its grade (official vs
   aggregated); reading merges them by grade. Deadlines are resolved in one place (facts → resolution → wording).
 - **D-14 · Sheets are subscriptions with a column mapping stored in the subscription**, previewed before they are
-  saved; a local file is handed over by the person, never picked by an agent without a confirm card.
+  saved; a local file is handed over by the person, never picked by an agent without a confirm card. A column that is no
+  longer there stops the read, and a table that suddenly lost three posts in ten closes nothing until a later read
+  confirms its new size (2026-12-29: a renamed post column would have closed every post the table had brought).
 - **D-15 · A subscription that exists is always pulled**; failures are retried on schedule and shown, not silently
   dropped.
 - **D-16 · Ingest is incremental**: unchanged rows are only marked as seen; an unchanged table is not snapshotted again.
