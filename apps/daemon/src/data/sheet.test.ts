@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { guessColumns, tableToListings, csvToTable, BUILTIN_COLUMNS } from "./sheet.js";
+import { guessColumns, tableToListings, listingsFromTable, csvToTable, BUILTIN_COLUMNS, type Table } from "./sheet.js";
 
 const OWN = `企业名称,岗位,ddl,网申地址,城市,学历,毕业年份
 示例重工,"控制算法工程师、仿真工程师",2099-10-31,https://apply.example.com/a,南京 上海,硕士及以上,2027届
@@ -49,5 +49,19 @@ Acme,"Software Engineer; Data Analyst",Austin
     expect(tableToListings(t, guessColumns(t.headers), { cohort: "2027届" }, "2026-10-12").map((l) => l.company)).toEqual(["甲"]);
     const bare = csvToTable("公司,岗位\n甲,工程师\n");
     expect(tableToListings(bare, guessColumns(bare.headers), { cohort: "2027届" }, "2026-10-12")).toHaveLength(1);
+  });
+  it("the e-mail shown in the cell wins over another one left behind it; the same one, or a link, stays as it is", () => {
+    const t = (text: string, link: string): Table => ({ headers: ["公司", "招聘岗位", "简历投递链接"], rows: [{ id: "r1", get: (h, want) => (h === "公司" ? "示例" : h === "招聘岗位" ? "工程师" : h === "简历投递链接" ? (want === "link" ? link : text) : "") }] });
+    const url = (text: string, link: string) => tableToListings(t(text, link), BUILTIN_COLUMNS, {}, "2026-10-12")[0].url;
+    expect(url("邮箱：hr@example.com", "http://邮箱：jobs@other.example.org")).toBe("mailto:hr@example.com");
+    expect(url("投递邮箱：HR@example.com", "mailto:hr@example.com")).toBe("mailto:hr@example.com");
+    expect(url("点此投递", "https://apply.example.com/a")).toBe("https://apply.example.com/a");
+    expect(url("邮箱：hr@example.com", "")).toBe("邮箱：hr@example.com");
+  });
+  it("a column the subscription reads by that is no longer there stops the read: nothing is guessed, nothing closes", () => {
+    const own = csvToTable("公司,岗位名称,城市\n甲,工程师,南京\n");
+    expect(() => listingsFromTable(own, { id: "x", source: "csv", columns: { company: "公司", positions: "岗位", cities: "城市" } }, "表")).toThrow(/^COLUMN_GONE: .*「岗位」（岗位）/);
+    expect(() => listingsFromTable(own, { id: "x", source: "csv" }, "表")).toThrow(/^COLUMN_GONE: .*「招聘岗位」/); // the built-in layout
+    expect(listingsFromTable(own, { id: "x", source: "csv", columns: { company: "公司", positions: "岗位名称" } }, "表")).toHaveLength(1);
   });
 });

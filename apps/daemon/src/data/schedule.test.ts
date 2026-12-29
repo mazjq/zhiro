@@ -7,7 +7,7 @@ import { WorkflowEngine } from "../service/workflow.js";
 import { lockVault } from "../lock.js";
 import { sources } from "./readers/index.js";
 import { addSource, saveSources } from "./subscriptions.js";
-import { sourceScan, scheduleSources, retryAfter, reasonOf, wakeAfterUpgrade } from "./sync.js";
+import { runSource, sourceScan, scheduleSources, retryAfter, reasonOf, wakeAfterUpgrade } from "./sync.js";
 import { netCheck } from "./http.js";
 import { dataCodeFingerprint } from "./fingerprint.js";
 import { ingest } from "./ingest.js";
@@ -123,6 +123,24 @@ describe("a subscription keeps being pulled", () => {
     await workflows.tick(later(wf(db).next));
     expect(db.prepare("select title, status from position order by title").all()).toEqual([{ title: "仿真工程师", status: "open" }, { title: "控制算法工程师", status: "open" }, { title: "电机控制工程师", status: "open" }]);
     expect(db.prepare("select complete from scan_run order by started_at desc limit 1").get()).toEqual({ complete: 0 });
+  });
+
+  it("a table that lost most of its rows closes nothing until a later read finds it still that size", async () => {
+    const { db, ctx } = setup();
+    sources.flaky = { ...flaky, aggregate: true, table: async () => ({ headers: [], rows: [] }) };
+    const rows = (n: number) => Array.from({ length: n }, (_, i) => L(String(i), `示例岗位${i}`));
+    const open = () => (db.prepare("select count(*) n from position where status = 'open'").get() as { n: number }).n;
+    const age = () => db.exec("update scan_run set started_at = strftime('%Y-%m-%dT%H:%M:%fZ', started_at, '-1 day'), finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', finished_at, '-1 day'); update position_seen set seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', seen_at, '-1 day'); update position set last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ', last_seen_at, '-1 day')");
+    addSource(ctx, { url: "https://jobs.flaky.example/acme", name: "示例表" });
+    const id = ctx.sources[0].id, read = async (n: number) => { answer = () => rows(n); const r = await runSource(ctx, id); expect(r.ok).toBe(true); return open(); };
+    expect(await read(100)).toBe(100);
+    age(); expect(await read(75)).toBe(75);  // an ordinary day
+    age(); expect(await read(30)).toBe(75);  // most rows gone: held
+    expect(reasonOf((db.prepare("select error from scan_run order by started_at desc limit 1").get() as { error: string }).error)).toBe("SHRUNK");
+    expect(await read(30)).toBe(75);         // read again at once: that proves nothing
+    age(); expect(await read(76)).toBe(76);  // back the next day: as if nothing happened
+    age(); expect(await read(30)).toBe(76);
+    age(); expect(await read(31)).toBe(31);  // still that size a day later: that is the table now
   });
 
   it("a read that failed while this machine was off the network is not held against the site", async () => {
