@@ -68,7 +68,7 @@ export interface TableRow {
 /** What a row can say about a posting, with the word a person sees for it. Only 公司 is required. */
 export const FIELDS = {
   company: "公司", positions: "岗位", deadline: "截止时间", applyUrl: "投递链接", noticeUrl: "公告链接", cities: "工作地点", degree: "学历要求",
-  major: "专业要求", cohort: "届次", batch: "批次", companyType: "企业类型", industry: "行业", source: "信息来源",
+  major: "专业要求", cohort: "届次", batch: "批次", companyType: "企业类型", industry: "行业", source: "信息来源", posted: "录入日期",
 } as const;
 export type Field = keyof typeof FIELDS;
 /** field → the column that holds it */
@@ -77,7 +77,7 @@ export type Columns = Partial<Record<Field, string>>;
 /** The 17-column 校招汇总表 layout this system started with. A subscription with no mapping of its own reads by exactly these names. */
 export const BUILTIN_COLUMNS: Record<Field, string> = {
   company: "公司", positions: "招聘岗位", deadline: "截止时间", applyUrl: "简历投递链接", noticeUrl: "公告链接", cities: "工作地点", degree: "学历要求",
-  major: "专业要求", cohort: "招聘届次", batch: "批次", companyType: "企业类型", industry: "行业类别", source: "公告来源",
+  major: "专业要求", cohort: "招聘届次", batch: "批次", companyType: "企业类型", industry: "行业类别", source: "公告来源", posted: "更新时间",
 };
 
 /** What people call these columns. The first of each list is the built-in name. */
@@ -95,6 +95,7 @@ const ALIASES: Record<Field, string[]> = {
   companyType: ["企业类型", "公司类型", "单位性质", "企业性质"],
   industry: ["行业类别", "行业", "所属行业", "industry"],
   source: ["公告来源", "信息来源", "来源", "source"],
+  posted: ["更新时间", "录入日期", "更新日期", "录入时间", "发布时间", "发布日期", "posted"],
 };
 const plain = (s: string) => s.normalize("NFKC").replace(/[\s:：()（）_\-/]/g, "").toLowerCase();
 
@@ -161,6 +162,12 @@ function fillerOf(table: Table, column: string | undefined): string {
   return [...n].find(([, c]) => c > table.rows.length * MOST)?.[0] ?? "";
 }
 
+/** The day a date cell names, "" when it names none. */
+export function dayOf(s: string): string {
+  const m = /(\d{4})\D(\d{1,2})\D(\d{1,2})/.exec(s);
+  return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : "";
+}
+
 const mailIn = (s: string) => /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(s)?.[0].toLowerCase() ?? "";
 /**
  * Where an application goes: the address behind the cell, else its text — but the e-mail a person sees in the cell wins
@@ -192,6 +199,7 @@ export function tableToListings(table: Table, columns: Columns, cfg: { cohort?: 
     const batch = get(row, "batch"), sourceText = get(row, "source");
     const noticeUrl = get(row, "noticeUrl", "link") || get(row, "noticeUrl");
     const applyUrl = applyTo(get(row, "applyUrl"), get(row, "applyUrl", "link"));
+    const posted = dayOf(get(row, "posted"));
     const major = get(row, "major").trim() === filler ? "" : get(row, "major");
     const titles = split(get(row, "positions")).slice(0, 40);
     const g = gradeFromSource(sourceText, noticeUrl);
@@ -202,7 +210,7 @@ export function tableToListings(table: Table, columns: Columns, cfg: { cohort?: 
         externalId: `${rowId}|${title}`, url: applyUrl || noticeUrl, noticeUrl, title, company,
         companyType: get(row, "companyType"), industry: get(row, "industry"),
         locations: split(get(row, "cities")), deadlineText, degreeReq: get(row, "degree"), majorReq: major,
-        cohort, batch, kind: /博士/.test(batch + title) ? "博士专项" : /实习/.test(batch) ? "实习" : "校招",
+        cohort, batch, ...(posted ? { datePosted: posted } : {}), kind: /博士/.test(batch + title) ? "博士专项" : /实习/.test(batch) ? "实习" : "校招",
         publisher: cfg.name || publisher, grade: (g === "官方" ? "聚合" : g) as Listing["grade"],
         isOriginal: false, confidence: 0.7,
       });

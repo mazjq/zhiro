@@ -10,7 +10,7 @@ import { mergeRows, noticeKey, settle, type Row } from "./merge-tables.js";
 import { runSource } from "./sync.js";
 import type { DataContext, Listing, Source } from "./types.js";
 
-const row = (id: string, entered: string, cells: Row["cells"]): Row => ({ id, entered, cells: { cohort: "2027届", batch: "秋招", ...cells } });
+const row = (id: string, posted: string, cells: Row["cells"]): Row => ({ id, cells: { cohort: "2027届", batch: "秋招", posted, ...cells } });
 const POSTS = "控制算法工程师、电机驱动工程师、嵌入式软件工程师";
 
 describe("several tables as one", () => {
@@ -19,18 +19,18 @@ describe("several tables as one", () => {
     const cited = row("b1", "2026-11-30", { company: "示例重工集团", positions: "管培生", major: "自动化", deadline: "2026-10-31", noticeUrl: "https://mp.weixin.qq.com/s/AbCdEfGhIjKlMnOpQrStUv#rd", cities: "上海" });
     const out = mergeRows([[a], [cited]]);
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ id: "a1", cells: { company: "示例重工", positions: POSTS, major: "自动化", deadline: "2026-10-31", cities: "南京" } });
+    expect(out[0]).toMatchObject({ id: "a1", cells: { company: "示例重工", positions: POSTS, major: "自动化", deadline: "2026-10-31", cities: "南京", posted: "2026-11-30" } });
   });
   it("without a shared notice: company, kind, cohort, a fortnight and like posts must all agree", () => {
     const a = row("a1", "2026-09-10", { company: "示例重工有限公司", positions: POSTS });
-    const same = (o: Partial<Row>, cells: Row["cells"] = {}) => mergeRows([[a], [{ ...row("b1", "2026-09-15", { company: "示例重工", positions: "嵌入式软件工程师，控制算法工程师", ...cells }), ...o }]]).length === 1;
+    const same = (cells: Row["cells"]) => mergeRows([[a], [row("b1", "2026-09-15", { company: "示例重工", positions: "嵌入式软件工程师，控制算法工程师", ...cells })]]).length === 1;
     expect(same({})).toBe(true);
-    expect(same({ entered: "2026-10-15" })).toBe(false);
-    expect(same({}, { positions: "行政专员、会计" })).toBe(false);
-    expect(same({}, { batch: "日常实习" })).toBe(false);
-    expect(same({}, { cohort: "26届" })).toBe(false);
-    expect(same({}, { cohort: "26届-29届" })).toBe(true);
-    expect(same({}, { company: "另一家重工" })).toBe(false);
+    expect(same({ posted: "2026-10-15" })).toBe(false);
+    expect(same({ positions: "行政专员、会计" })).toBe(false);
+    expect(same({ batch: "日常实习" })).toBe(false);
+    expect(same({ cohort: "26届" })).toBe(false);
+    expect(same({ cohort: "26届-29届" })).toBe(true);
+    expect(same({ company: "另一家重工" })).toBe(false);
   });
   it("rows of one table are never merged with each other; what is not a job is not added", () => {
     const twice = [row("b1", "2026-09-10", { company: "示例重工", positions: POSTS }), row("b2", "2026-09-11", { company: "示例重工", positions: POSTS })];
@@ -65,7 +65,7 @@ describe("a subscription of several tables", () => {
   const sheet: Source = { id: "shared", name: "示例表", mode: "pull", describe: "测试用", aggregate: true, detect: (u) => u.startsWith("https://sheets.example/"), siteKey: (u) => new URL(u).pathname, table: async (c) => T(tables[c.url!]()), fetch: async () => { throw new Error("not used"); } };
   afterEach(() => { delete sources.shared; });
   const names = (p: string, n: number) => Array.from({ length: n }, (_, i) => `${p}${i}重工`);
-  const A = "https://sheets.example/a", B = "https://sheets.example/b", columns = { company: "公司", positions: "岗位" };
+  const A = "https://sheets.example/a", B = "https://sheets.example/b", columns = { company: "公司", positions: "岗位", posted: "更新时间" };
 
   it("a table that fails or shrinks is read from its last good copy: nothing closes, and the run says so", async () => {
     sources.shared = sheet;

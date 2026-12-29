@@ -22,4 +22,14 @@ describe("stale posts", () => {
     expect(staleReason({ title: "控制算法工程师", deadline: { expired: true, date: "2026-10-18" } }, "2027届", T)).toBe(""); // 补录 may still come
     expect(staleReason({ title: "控制算法工程师", status: "closed" }, "2027届", T)).toBe("源站已撤下");
   });
+  it("a sheet's row with no deadline, entered long ago: 实习 after 120 days, the rest after 180", () => {
+    const why = (kind: string, posted: string | undefined, deadline?: Parameters<typeof staleReason>[0]["deadline"]) => staleReason({ title: "控制算法工程师", kind, posted, deadline }, "2027届", T);
+    expect(why("实习", "2026-06-20")).toContain("2026-06-20");
+    expect(why("实习", "2026-06-30")).toBe("");
+    expect(why("校招", "2026-06-20")).toBe("");
+    expect(why("校招", "2026-04-20")).toContain("180 天");
+    expect(why("校招", "2026-04-20", { date: "2026-12-31" })).toBe("");
+    expect(why("校招", "2026-04-20", { date: null, source: { grade: "本人" } })).toBe(""); // the person said it is open
+    expect(why("校招", undefined)).toBe("");
+  });
 });

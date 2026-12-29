@@ -1,6 +1,7 @@
 import type { Db } from "../db.js";
-import { staleReason } from "./stale.js";
+import { maybeOpen, staleReason } from "./stale.js";
 import { json } from "../db.js";
+import { aggregateSql } from "../data/index.js";
 import { loadExpectations, judge, statusRank, type ExpStatus, type Verdict } from "./expectations.js";
 import { loadContext, resolvePost, summarize, applyRules, beijingDay, campaignSaying, type Resolution } from "./deadlines.js";
 import { groupPosts, titleKey } from "./post-groups.js";
@@ -46,6 +47,18 @@ export function matchRank(q: string, name: string, aliases: string[]): number {
   return n === q ? 0 : a.includes(q) ? 1 : n.startsWith(q) ? 2 : n.includes(q) || a.some((x) => x.includes(q)) ? 3 : 4;
 }
 
+/**
+ * The day each open post without a date was entered in the sheet that names it (`datePosted` of its listing). Read from
+ * the listings as filed, 0.4 s over 105,000 of them: kept until the next pull, the only thing that writes them.
+ */
+let days: { db: Db; pull: string; of: Map<string, string> } | null = null;
+function postedDays(db: Db): Map<string, string> {
+  const pull = String((db.prepare("select max(rowid) n from scan_run").get() as { n: number | null }).n);
+  if (days?.db !== db || days.pull !== pull) days = { db, pull, of: new Map((db.prepare(`select l.position_id id, max(json_extract(l.extracted_json, '$.datePosted')) d from position p join source_listing l on l.position_id = p.id
+    where p.status = 'open' and p.closes_at is null and l.provider in (${aggregateSql()}) group by p.id having d is not null`).all() as { id: string; d: string }[]).map((r) => [r.id, r.d])) };
+  return days.of;
+}
+
 function build(db: Db, newWithinDays: number): Pick<NonNullable<typeof cache>, "rows" | "tagCounts"> {
   const campaigns = db.prepare("select c.*, co.name as company_name, co.type as company_type, co.aliases as company_aliases from campaign c join company co on co.id = c.company_id").all() as any[];
   const positions = db.prepare("select p.id, p.campaign_id, p.title, p.cities, p.status, p.watch_priority, p.created_at, p.closes_at, a.state as app_state, f.score as fit_score, f.verdict as fit_verdict from position p left join application a on a.position_id = p.id and a.state != 'cancelled' left join position_fit f on f.position_id = p.id").all() as any[];
@@ -66,7 +79,7 @@ function build(db: Db, newWithinDays: number): Pick<NonNullable<typeof cache>, "
   const recsByCompany = new Map<string, any[]>();
   for (const r of recs) (recsByCompany.get(r.company_id) ?? recsByCompany.set(r.company_id, []).get(r.company_id)!).push(r);
   const titleOf = new Map<string, string>(positions.map((p) => [p.id, p.title]));
-  const cohortOf = new Map<string, string>(campaigns.map((c) => [c.id, c.cohort ?? ""]));
+  const cohortOf = new Map<string, string>(campaigns.map((c) => [c.id, c.cohort ?? ""])), kindOf = new Map<string, string>(campaigns.map((c) => [c.id, c.kind])), posted = postedDays(db);
   const today = beijingDay();
 
   const rows: Row[] = [];
@@ -106,7 +119,7 @@ function build(db: Db, newWithinDays: number): Pick<NonNullable<typeof cache>, "
       m.deadline = own ? resolvePost(p, dctx, twins) : resolved.get(rk) ?? resolved.set(rk, resolvePost(p, dctx)).get(rk)!;
       m.closesAt = m.deadline.date;
       // 过期信息: out of the everyday lists unless held (listPool) — only when every source of the post says so
-      const why = (m.rows as any[]).map((x) => staleReason({ title: x.title, status: x.status, deadline: m.deadline }, cohortOf.get(x.campaign_id) ?? "", today));
+      const why = (m.rows as any[]).map((x) => staleReason({ title: x.title, status: x.status, kind: kindOf.get(x.campaign_id), posted: posted.get(x.id), deadline: m.deadline }, cohortOf.get(x.campaign_id) ?? "", today));
       m.stale = why.every(Boolean) ? why[0] : "";
       delete m.rows;
     }
@@ -250,7 +263,7 @@ export function listPool(db: Db, q: PoolQuery = {}) {
   // 过期信息 (stale.ts): an old cohort, a deadline over a week gone, a post taken down — left out unless asked; a post the
   // person holds always stays. A company whose posts are all left out goes too; one with no posts (a sheet row) stays.
   // The count is of what the switch would bring back: posts the other filters keep.
-  const shown = (p: any) => q.includeStale || !p.stale || p.watched || !!p.applicationState;
+  const shown = (p: any) => q.includeStale || !p.stale || p.watched || !!p.applicationState || (words.length > 0 && maybeOpen(p.stale));
   const kept = (r: Row, p: any) => (!postFilter || postFilter(r, p)) && !(q.hideExpectationFail && verdicts.get(r)?.byPost.get(p.id)?.status === "fail");
   let hiddenStale = 0;
   if (!q.includeStale) for (let i = hits.length - 1; i >= 0; i--) {

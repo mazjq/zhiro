@@ -4,7 +4,10 @@
  *   往届       its batch, or its title, names only cohorts before the one being recruited now — and does not say earlier
  *              ones may also apply (「26届可投」「26届及以后」 stay);
  *   过期一周   its deadline passed more than a week ago (补录 and 延期 show up within days — a week is the margin);
- *   源站撤下   the site no longer lists it.
+ *   源站撤下   the site no longer lists it;
+ *   久未更新   only a sheet names it, with no deadline, and it was entered long ago: 实习 more than 120 days, the rest more
+ *              than 180 (2026-12-29, opening the application links of such rows: of 校招 90% were open at 61–120 days, 69%
+ *              at 121–180; of 实习 49% and 27%). A post its own site still lists is never hidden for this.
  * A page that is about an earlier year (only reading it tells) is for the agent check that comes with the shared source.
  */
 const YEARS = /(?:20)?(2\d)\s*(?:届|级毕业|年毕业)/g;
@@ -19,13 +22,19 @@ export const targetCohort = (today: string) => Number(today.slice(0, 4)) + (Numb
 
 export const STALE_AFTER_DAYS = 7;
 
-export function staleReason(p: { title: string; status?: string; deadline?: { expired?: boolean; date?: string | null } }, cohort: string, today: string): string {
+const LONG_AGO = { 实习: 120, other: 180 };
+/** 久未更新 may still be open: left out of the lists, but a search by name finds it. */
+export const maybeOpen = (reason: string) => reason.startsWith("没写截止");
+
+export function staleReason(p: { title: string; status?: string; kind?: string; /** the day a sheet's row was entered */ posted?: string; deadline?: { expired?: boolean; date?: string | null; source?: { grade?: string } | null } }, cohort: string, today: string): string {
   if (p.status === "closed") return "源站已撤下";
   const target = targetCohort(today), batch = cohortYears(cohort), mine = cohortYears(p.title);
   if (batch.length && Math.max(...batch) < target) return `往届批次：${[...new Set(batch)].map((y) => String(y).slice(2)).join("、")} 届`;
   if (mine.length && Math.max(...mine) < target && !OPEN.test(p.title)) return `往届：标题写的是 ${[...new Set(mine)].map((y) => String(y).slice(2)).join("、")} 届`;
   const d = p.deadline;
   if (d?.expired && d.date && d.date < addDays(today, -STALE_AFTER_DAYS)) return `截止（${d.date}）已过一周以上`;
+  const keep = p.kind === "实习" ? LONG_AGO.实习 : LONG_AGO.other;
+  if (p.posted && !d?.date && d?.source?.grade !== "本人" && p.posted < addDays(today, -keep)) return `没写截止，表里的录入日期（${p.posted}）已过 ${keep} 天`;
   return "";
 }
 

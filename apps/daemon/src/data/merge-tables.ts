@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { Listing, Source, SourceConfig, SourceContext } from "./types.js";
-import { FIELDS, applyTo, cohortsOf, columnsOf, listingsFromTable, parseDeadline, type Columns, type Field, type Table } from "./sheet.js";
+import { FIELDS, applyTo, cohortsOf, columnsOf, dayOf, listingsFromTable, parseDeadline, type Columns, type Field, type Table } from "./sheet.js";
 import { companyKey } from "./catalog.js";
 
 /**
@@ -16,23 +16,20 @@ import { companyKey } from "./catalog.js";
  * wrong). Rows of one table are never merged with each other, and a match is not passed on (a~b, b~c does not make a~c).
  */
 const DAYS_APART = 14, POSTS_ALIKE = 0.6;
-const ENTERED = /^(更新时间|录入日期|更新日期|发布时间|发布日期|录入时间)$/;
 /** Not a job: a campus ambassador, a contest, a training camp. */
 const NOT_A_JOB = /大使|商赛|训练营/, A_JOB = /实习|秋|春|校招/;
 
 /** A row by what its cells mean; what is kept on disk as the table's last good copy. */
-export interface Row { id: string; entered: string; cells: Partial<Record<Field, string>> }
+export interface Row { id: string; cells: Partial<Record<Field, string>> }
 
 export function rowsOf(table: Table, columns: Columns): Row[] {
-  const dated = table.headers.find((h) => ENTERED.test(h));
   return table.rows.map((r) => {
     const cells: Row["cells"] = {};
     for (const f of Object.keys(columns) as Field[]) {
       const text = r.get(columns[f]!), v = f === "applyUrl" ? applyTo(text, r.get(columns[f]!, "link")) : f === "noticeUrl" ? r.get(columns[f]!, "link") || text : text;
       if (v) cells[f] = v;
     }
-    const d = /(\d{4})\D(\d{1,2})\D(\d{1,2})/.exec(dated ? r.get(dated) : "");
-    return { id: r.id, entered: d ? `${d[1]}-${d[2].padStart(2, "0")}-${d[3].padStart(2, "0")}` : "", cells };
+    return { id: r.id, cells };
   });
 }
 
@@ -61,24 +58,24 @@ const kindsOf = (batch: string) => { const k = [/实习/, /秋|提前批/, /春/
 const blank = (s: string | undefined) => !(s ?? "").replace(/[\s/\\\-—_.。、无]/g, "");
 const bare = (name: string) => flat(name).replace(/(股份)?有限(责任)?公司|集团|控股|股份|科技|技术|中国/g, "");
 
-interface Seen { row: Row; also: Row[]; company: string; name: string; link: string; posts: Set<string>; kinds: number[]; years: number[] | null }
+interface Seen { row: Row; also: Row[]; company: string; name: string; link: string; posts: Set<string>; kinds: number[]; years: number[] | null; posted: string }
 
 export function mergeRows(tables: Row[][], companyOf: (name: string) => string = companyKey): Row[] {
   const seen = (row: Row): Seen => {
     const c = row.cells, company = (c.company ?? "").trim();
-    return { row, also: [], company: companyOf(company), name: bare(company), link: noticeKey(c.noticeUrl ?? ""), posts: pairs(c.positions ?? ""), kinds: kindsOf(c.batch ?? ""), years: cohortsOf(c.cohort ?? "") };
+    return { row, also: [], company: companyOf(company), name: bare(company), link: noticeKey(c.noticeUrl ?? ""), posts: pairs(c.positions ?? ""), kinds: kindsOf(c.batch ?? ""), years: cohortsOf(c.cohort ?? ""), posted: dayOf(c.posted ?? "") };
   };
   const out: Seen[] = [], byLink = new Map<string, Seen[]>(), byCompany = new Map<string, Seen[]>();
   const put = (m: Map<string, Seen[]>, k: string, x: Seen) => { const l = m.get(k); if (l) l.push(x); else m.set(k, [x]); };
   const add = (x: Seen) => { out.push(x); if (x.link) put(byLink, x.link, x); if (x.company) put(byCompany, x.company, x); };
   // the company's own name first, then one name inside the other (a short name, a subsidiary), then the likest posts
   const near = (a: Seen, b: Seen) => (a.company === b.company ? 2 : a.name.length > 1 && b.name.length > 1 && (a.name.includes(b.name) || b.name.includes(a.name)) ? 1 : 0);
-  const best = (from: Seen[], r: Seen) => from.map((x) => ({ x, near: near(x, r), alike: alike(x.posts, r.posts), days: apart(x.row.entered, r.row.entered) }))
+  const best = (from: Seen[], r: Seen) => from.map((x) => ({ x, near: near(x, r), alike: alike(x.posts, r.posts), days: apart(x.posted, r.posted) }))
     .sort((a, b) => b.near - a.near || b.alike - a.alike || (a.days === b.days ? 0 : a.days - b.days) || (a.x.row.id < b.x.row.id ? -1 : 1))[0];
   const match = (r: Seen): Seen | undefined => {
     const cited = r.link ? best(byLink.get(r.link) ?? [], r) : undefined;
     if (cited) return cited.x;
-    const same = best((byCompany.get(r.company) ?? []).filter((x) => x.kinds.some((k) => r.kinds.includes(k)) && apart(x.row.entered, r.row.entered) <= DAYS_APART && (!x.years || !r.years || x.years.some((y) => r.years!.includes(y)))), r);
+    const same = best((byCompany.get(r.company) ?? []).filter((x) => x.kinds.some((k) => r.kinds.includes(k)) && apart(x.posted, r.posted) <= DAYS_APART && (!x.years || !r.years || x.years.some((y) => r.years!.includes(y)))), r);
     return same && same.alike >= POSTS_ALIKE ? same.x : undefined;
   };
   tables.forEach((rows, n) => {
@@ -97,6 +94,9 @@ export function mergeRows(tables: Row[][], companyOf: (name: string) => string =
     for (const f of Object.keys(FIELDS) as Field[]) if (blank(cells[f])) { const v = also.find((r) => !blank(r.cells[f]))?.cells[f]; if (v) cells[f] = v; }
     // 「招满为止」 in one and a date in another: the date
     if (!parseDeadline(cells.deadline ?? "").closesAt) { const d = also.find((r) => parseDeadline(r.cells.deadline ?? "").closesAt); if (d) cells.deadline = d.cells.deadline; }
+    // entered again later in another table: still being recruited for then
+    const posted = [row, ...also].map((r) => dayOf(r.cells.posted ?? "")).sort().pop();
+    if (posted) cells.posted = posted;
     return { ...row, cells };
   });
 }
