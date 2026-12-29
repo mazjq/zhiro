@@ -71,7 +71,8 @@ export const feishuBase: Source = {
   name: "飞书多维表格", input: "公开的 feishu.cn/base/…?table=… 或 feishu.cn/wiki/… 链接", aggregate: true,
   mode: "pull",
   describe: "飞书多维表格（公开链接，匿名读取）：按订阅里存的列对应读成岗位，没有对应时按内置 17 列格式；按届次过滤，跳过已截止的行",
-  detect: (url) => !!parseBaseUrl(url),
+  detect: (url) => !!parseBaseUrl(url)?.base,
+  accepts: (url) => !!parseBaseUrl(url),
   siteKey: (url) => { const u = parseBaseUrl(url)!; return `${u.wiki ?? u.base}/${u.table}`; },
   async table(config, ctx) {
     const { fieldMap, records } = await readBase(config.url ?? "", (m) => ctx.log(`feishu-base ${config.id}: ${m}`), ctx.signal);

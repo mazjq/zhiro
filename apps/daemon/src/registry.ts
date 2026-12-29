@@ -331,7 +331,7 @@ const handlers: { [N in ToolName]: Handler<N> } = {
   "source.add": async (i, _a, s) => {
     try {
       let columns = i.columns as Columns | undefined;
-      if (sourceFor(i.url.trim())?.table && !columns) {
+      if (sourceFor(i.url.trim(), true)?.table && !columns) {
         const pv = await previewSource(dataOf(s), { url: i.url, cohort: i.cohort });
         if (pv.problem) throw new ToolError("BAD_TABLE", pv.problem);
         columns = pv.columns as Columns;

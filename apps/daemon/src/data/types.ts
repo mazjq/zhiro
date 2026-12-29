@@ -128,6 +128,8 @@ export interface Source {
   describe: string;
   /** used by capture routing and by `detect`-style auto-config */
   detect?(url: string): boolean;
+  /** A link that may be one of its own but need not be (a 飞书 /wiki/ page: a table, or a written notice): taken only when someone adds it. */
+  accepts?(url: string): boolean;
   /** One site = one subscription: two URLs with the same key are the same career site (a job page vs the list page). */
   siteKey?(url: string): string;
   /** A link that names one part of a site: the key of the whole of it, whose subscription reads this part too (飞书招聘: the portal, for a link narrowed to one 招聘项目). */

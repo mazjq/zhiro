@@ -231,7 +231,7 @@ export const forgetPreviews = (): void => { previewed = null; };
 
 export async function previewSource(ctx: DataContext, p: { url: string; columns?: Columns; cohort?: string }) {
   const url = p.url.trim();
-  const src = sourceFor(url);
+  const src = sourceFor(url, true);
   if (!src?.fetch) throw Object.assign(new Error(`UNSUPPORTED_URL: 还认不出这个链接是哪种招聘站或表格：${url}`), { code: "UNSUPPORTED_URL" });
   const subscribed = ctx.sources.find((c) => c.url && covers(c.url, url))?.id ?? null;
   const fields = (Object.keys(FIELDS) as (keyof typeof FIELDS)[]).map((field) => ({ field: field as string, label: FIELDS[field] as string, required: field === "company" }));

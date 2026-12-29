@@ -43,7 +43,7 @@ export function readsPostOf(ctx: DataContext, url: string): SourceConfig | undef
 /** Subscribe to the site a URL points at. One subscription per site: a second link into the same site, into one part of a site read whole, or to a company whose list a subscription already reads, returns the existing one (was 155 duplicates). */
 export function addSource(ctx: DataContext, p: { url: string; name: string; cohort?: string; batch?: string; everyHours?: number; auto?: boolean; columns?: Columns; into?: string }): { id: string; source: string } {
   p = { ...p, url: p.url.trim() };
-  const src = sourceFor(p.url);
+  const src = sourceFor(p.url, true);
   if (!src) throw Object.assign(new Error(`UNSUPPORTED_URL: no pull source detects ${p.url}`), { code: "UNSUPPORTED_URL" });
   const same = ctx.sources.find((c) => (c.url && covers(c.url, p.url)) || alsoOf(c).some((t) => covers(t.url, p.url))) ?? readsPostOf(ctx, p.url);
   if (same) return { id: same.id, source: same.source };

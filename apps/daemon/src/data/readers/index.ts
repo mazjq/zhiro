@@ -20,19 +20,20 @@ export const capturePush: Source = { id: "capture", name: "任意页面抓取", 
 /** The registry: a reader is in the system once it is in this list. */
 export const sources: Record<string, Source> = Object.fromEntries([moka, beisen, feishuBase, feishuJobs, zhilian, iguopin, chnenergy, chng, dayee, job51, tupu360, kuaishou, xiaohongshu, gaoxiaojob, csv, capturePush].map((s) => [s.id, s]));
 
-export function sourceFor(url: string): Source | undefined {
-  return Object.values(sources).find((s) => s.detect?.(url));
+/** `asked`: someone is adding this link as a subscription, so a link that only may be one counts too (`accepts`). */
+export function sourceFor(url: string, asked = false): Source | undefined {
+  return Object.values(sources).find((s) => s.detect?.(url)) ?? (asked ? Object.values(sources).find((s) => s.accepts?.(url)) : undefined);
 }
 
 /** "moka:voyah/146293" — the identity of a career site, whichever page of it a URL points at. */
 export function siteKeyOf(url: string): string {
-  const src = sourceFor(url);
+  const src = sourceFor(url, true);
   return src ? `${src.id}:${src.siteKey?.(url) ?? url}` : url;
 }
 
 /** The keys of the sites whose subscription reads what `url` points at: the site itself, then the whole of it where the link names one part. */
 export function coverKeys(url: string): string[] {
-  const src = sourceFor(url), whole = src?.wholeKey?.(url);
+  const src = sourceFor(url, true), whole = src?.wholeKey?.(url);
   return whole ? [siteKeyOf(url), `${src!.id}:${whole}`] : [siteKeyOf(url)];
 }
 /** Whether a subscription to `have` already reads what `url` points at. */
