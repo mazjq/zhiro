@@ -364,6 +364,13 @@ describe("待补资料 leads (ADR-035)", () => {
     const wx = leads.find((l) => l.companyName === "某机器人公司")!, bs = leads.find((l) => l.companyName === "某北森公司")!;
     expect(wx).toMatchObject({ readable: false, closesAt: "2099-10-20", attemptedAt: null, url: "https://mp.weixin.qq.com/s/abc" });
     expect(bs.readable).toBe(true); // official.ts pulls it; lead.resolve skips it
+    // the page never names the company: what is read is filed under the one the lead is about, not under its title
+    vi.stubGlobal("fetch", async (url: string) => Object.defineProperty(new Response(`<html><body><h1 id="activity-name">职等你来</h1><div id="js_content">${"我们正在寻找有热情的你。".repeat(20)}<p>运动控制工程师</p></div></body></html>`, { headers: { "content-type": "text/html" } }), "url", { value: String(url) }));
+    try {
+      const { resolveLeads } = await import("./service/leads.js");
+      expect((await resolveLeads(s)).positions).toBe(1);
+    } finally { vi.unstubAllGlobals(); }
+    expect((s.domain.db.prepare("select name from company order by name").all() as any[]).map((c) => c.name)).toEqual(["某北森公司", "某机器人公司"]);
   });
 });
 
