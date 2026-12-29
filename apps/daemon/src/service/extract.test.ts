@@ -43,5 +43,8 @@ describe("extract", () => {
     const officialOnly = noticeToListings({ ...ex, publisherType: "企业官方", positions: [] }, "https://x.com/n", "capture");
     expect(officialOnly).toHaveLength(1);
     expect(officialOnly[0]).toMatchObject({ grade: "官方", isOriginal: true, title: "示例研究院 秋招" });
+    expect(ls[0].noticeUrl).toBe("https://job.example.edu.cn/n/1"); // the notice keeps its own link beside the one to apply
+    // the poster's code only follows the account: the notice itself is what can be opened
+    expect(noticeToListings({ ...ex, applyUrl: "http://weixin.qq.com/r/mp/abc" }, "https://x.com/n", "capture")[0]).toMatchObject({ url: "https://x.com/n", noticeUrl: "https://x.com/n" });
   });
 });
