@@ -15,6 +15,13 @@ describe("extract", () => {
     expect(a.text).not.toContain("二维码");
     expect(a.images).toEqual(["https://mmbiz.qpic.cn/mmbiz_png/abc/640?wx_fmt=png&from=appmsg"]);
   });
+  it("takes WeChat's pictures from any of its hosts, from a layout's background and from a picture post", () => {
+    const page = (body: string) => `<div id="js_content">${body}</div><script>x</script></body>`, at = "https://mp.weixin.qq.com/s/abc";
+    expect(articleText(page('<img data-src="https://mmecoa.qpic.cn/sz_mmecoa_jpg/a/640?wx_fmt=jpeg"><section style="background-image: url(&quot;https://mmbiz.qpic.cn/mmbiz_png/b/640&quot;)"></section><img src="https://example.com/track?id=1">'), at).images)
+      .toEqual(["https://mmecoa.qpic.cn/sz_mmecoa_jpg/a/640?wx_fmt=jpeg", "https://mmbiz.qpic.cn/mmbiz_png/b/640"]);
+    expect(articleText("<body><script>window.picture_page_info_list = [{ cdn_url: 'https://mmecoa.qpic.cn/c/0?wx_fmt=jpeg&amp;x=1' }, { cdn_url: 'https://mmecoa.qpic.cn/c/0?wx_fmt=jpeg&amp;x=1' }]</script></body>", at).images)
+      .toEqual(["https://mmecoa.qpic.cn/c/0?wx_fmt=jpeg&x=1"]);
+  });
   it("maps an extraction to listings with grade by publisher type", () => {
     const ex: NoticeExtraction = { isRecruitment: true, company: "示例研究院", publisherType: "高校就业网", cohort: "2027届", batch: "秋招", kind: "博士专项", deadlineText: "2026年10月20日", applyUrl: "https://hr.example.com/apply", cities: ["南京"], degreeReq: "博士", majorReq: "控制", positions: [{ title: "控制算法", cities: [], degreeReq: "", majorReq: "", jd: "做控制" }, { title: "仿真", cities: ["上海"], degreeReq: "硕士", majorReq: "", jd: "" }], notes: "有笔试" };
     const ls = noticeToListings(ex, "https://job.example.edu.cn/n/1", "capture");

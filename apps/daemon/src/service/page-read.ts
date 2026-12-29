@@ -5,7 +5,7 @@ import { now } from "../db.js";
 import type { Services } from "../services.js";
 import { DomainError } from "./domain.js";
 import { httpContext, publicUrl, assertPublic } from "../data/index.js";
-import { articleText } from "./extract.js";
+import { articleText, loadImages, POSTER_TEXT } from "./extract.js";
 import { readerPage } from "./apply.js";
 import { runActive } from "./apply-run.js";
 import { siteLinks } from "../data/index.js";
@@ -26,8 +26,10 @@ export interface PageRead {
   next: string | null; // a "下一页 / 加载更多" link when the page has one
   steps?: { step: string; ok: boolean; note: string }[];
   truncated: boolean; chars: number; found: boolean | null;
+  /** files on this machine: the page's pictures, when what it says is on them (a tall poster in pieces, top to bottom) */
+  images?: string[]; note?: string;
 }
-export interface PageReadInput { url?: string; mode?: "once" | "open" | "continue" | "close"; sessionId?: string; wait?: "load" | "idle"; find?: string; maxChars?: number; refresh?: boolean; browser?: boolean; steps?: Step[] }
+export interface PageReadInput { url?: string; mode?: "once" | "open" | "continue" | "close"; sessionId?: string; wait?: "load" | "idle"; find?: string; maxChars?: number; refresh?: boolean; browser?: boolean; images?: boolean; steps?: Step[] }
 
 // ponytail: Codex review (vault/research/2026-10-01-page-read-codex-review.md) sized these; continuation clicks,
 // per-task limits and a shared BrowserHost are the second version
@@ -141,7 +143,7 @@ export async function readPage(s: Services, input: PageReadInput): Promise<PageR
   // the same page within half an hour comes from the vault, unless asked to look again (lists change; failures are never cached)
   if (!input.refresh && !input.steps?.length && input.mode !== "open") {
     const c = db.prepare(`select text_path from page_read where url = ? and status = 'ok' and created_at >= datetime('now', '-${CACHE_MINUTES} minutes') order by created_at desc limit 1`).get(url) as { text_path: string } | undefined;
-    if (c && existsSync(c.text_path)) { try { return finish({ ...JSON.parse(readFileSync(c.text_path, "utf8")), via: "cache" }, false); } catch { /* unreadable cache: read again */ } }
+    if (c && existsSync(c.text_path)) { try { const kept = JSON.parse(readFileSync(c.text_path, "utf8")); if (!input.images || kept.images) return finish({ ...kept, via: "cache" }, false); } catch { /* unreadable cache: read again */ } }
   }
 
   // HTTP first: static pages, announcements and 公众号 articles need no browser (steps need one)
@@ -149,7 +151,14 @@ export async function readPage(s: Services, input: PageReadInput): Promise<PageR
     try {
       const html = await httpContext().fetchText(url, { headers: { accept: "text/html" }, timeoutMs: 15_000 });
       const a = articleText(html, url);
-      if (!thin(a.text, html) && !BLOCK_TEXT.test(a.text.slice(0, 400))) return finish({ url, finalUrl: url, title: a.title, status: "ok", via: "http", text: a.text, links: htmlLinks(html, url), tables: [], next: null }, true);
+      // an article made of posters: a browser would show the same pictures and say as little. They are kept as files for
+      // whoever asked to look at — the page was opened, found "empty" and closed before (user, 2026-12-29)
+      const wechat = /^https?:\/\/mp\.weixin\.qq\.com\//i.test(url);
+      if (a.images.length && !BLOCK_TEXT.test(a.text.slice(0, 400)) && (input.images || (wechat && a.text.trim().length < POSTER_TEXT))) {
+        const images = await keepPictures(dir, a.images);
+        if (images.length) return finish({ url, finalUrl: url, title: a.title, status: "ok", via: "http", text: a.text, links: htmlLinks(html, url), tables: [], next: null, images, note: LOOK(images.length) }, true);
+      }
+      if (!thin(a.text, html) && !BLOCK_TEXT.test(a.text.slice(0, 400))) return finish({ url, finalUrl: url, title: a.title, status: "ok", via: "http", text: a.text, links: htmlLinks(html, url), tables: [], next: null, ...(wechat && a.images.length ? { note: `正文之外还有 ${a.images.length} 张配图没有看；岗位、截止或投递方式文字里没写的，带 images=true 再读一次` } : {}) }, true);
     } catch { /* the browser gets its turn */ }
   }
 
@@ -164,6 +173,17 @@ export async function readPage(s: Services, input: PageReadInput): Promise<PageR
     browserRead(s, url, input, finish),
     new Promise<PageRead>((r) => setTimeout(() => r(finish({ url, finalUrl: url, title: "", status: "blocked", via: "browser", text: "（页面在 60 秒内没有打开）", links: [], tables: [], next: null }, true)), READ_HARD_MS).unref()),
   ]));
+}
+
+const LOOK = (n: number) => `这一页的内容在图片上，正文文字很少：${n} 张图（长图已从上到下切成几段）存成了 images 里的文件，逐张打开看过才算读过这一页。打不开本机文件的，用 listing.capture 带这个链接，由模型读图入库。`;
+/** A page's pictures as files next to its text. */
+async function keepPictures(dir: string, urls: string[]): Promise<string[]> {
+  const id = ulid();
+  return (await loadImages(urls, httpContext())).map((p, i) => {
+    const file = join(dir, `${id}-${String(i + 1).padStart(2, "0")}.${p.mimeType.split("/")[1].replace("jpeg", "jpg")}`);
+    writeFileSync(file, Buffer.from(p.data, "base64"));
+    return file;
+  });
 }
 
 type Finish = (r: Omit<PageRead, "truncated" | "chars" | "found">, store: boolean) => PageRead;
@@ -242,7 +262,7 @@ async function browserRead(s: Services, url: string, input: PageReadInput, finis
 
 /** Steps, then the snapshot of whatever tab they ended on. `pageOut` is that tab (a step may have opened a new one). */
 async function extract(s: Services, pageIn: import("playwright-core").Page, url: string, input: PageReadInput, finish: Finish, original: import("playwright-core").Page): Promise<{ result: PageRead; pageOut: import("playwright-core").Page }> {
-  void s; void original;
+  void original;
   let page = pageIn;
   {
     const stepped = await runSteps(page, input.steps ?? []);
@@ -271,6 +291,11 @@ async function extract(s: Services, pageIn: import("playwright-core").Page, url:
       links = dedupeLinks([...links, ...siteLinks(html, finalUrl).filter((h) => /\.html?$/i.test(h)).map((h) => ({ text: h.split("/").pop() ?? h, href: h }))], finalUrl);
     }
     const tables = (await page.evaluate(([maxT, maxR]) => [...document.querySelectorAll("table")].slice(0, maxT).map((t) => [...t.querySelectorAll("tr")].slice(0, maxR).map((tr) => [...tr.querySelectorAll("th,td")].map((c) => (c as HTMLElement).innerText.replace(/\s+/g, " ").trim()))).filter((rows) => rows.length > 1), [MAX_TABLES, MAX_ROWS]).catch(() => [])) as string[][][];
+    // little text and large pictures: the page is its posters (a notice set as images on a company's own site)
+    const wantsPictures = input.images || text.replace(/\s+/g, "").length < POSTER_TEXT;
+    // WeChat loads its pictures as one scrolls: their addresses are in the page, not in what has been drawn
+    const big = !wantsPictures ? [] : /^https?:\/\/mp\.weixin\.qq\.com\//i.test(finalUrl) ? articleText(await page.content().catch(() => ""), finalUrl).images
+      : ((await page.evaluate(() => [...document.images].filter((i) => i.naturalWidth >= 500 && i.naturalHeight > i.naturalWidth).map((i) => i.currentSrc || i.src)).catch(() => [])) as string[]).filter((u) => /^https?:/.test(u) && safeUrl(u));
     const hasPassword = (await page.locator("input[type=password]").count().catch(() => 0)) > 0;
     const len = text.replace(/\s+/g, "").length, short = len < 400, tiny = len < 150; // a menu page of subsidiaries is short but not empty
     // a login box on a home page is not a wall (国家管网's index has one beside public links): a wall is a redirect to a
@@ -280,7 +305,8 @@ async function extract(s: Services, pageIn: import("playwright-core").Page, url:
     const base: PageRead["status"] = (LOGIN_URL.test(finalUrl) && !LOGIN_URL.test(url)) || (hasPassword && tiny && !menu) ? "needsLogin" : BLOCK_TEXT.test(title + "\n" + text.slice(0, 600)) && short && !menu ? "blocked" : tiny && !tables.length && !menu ? "empty" : "ok";
     const status: PageRead["status"] = base === "ok" && steps.some((x) => !x.ok) ? "stepFailed" : base; // the page is still returned, but a failed step is not a success
     const next = links.find((l) => NEXT_TEXT.test(l.text))?.href ?? null;
-    return { result: finish({ url, finalUrl, title, status, via: "browser", text, links, tables, next, steps }, true), pageOut: page };
+    const images = big.length && (status === "ok" || status === "empty") ? await keepPictures(join(s.config.vault, "pages"), [...new Set(big)]) : [];
+    return { result: finish({ url, finalUrl, title, status: images.length ? "ok" : status, via: "browser", text, links, tables, next, steps, ...(images.length ? { images, note: LOOK(images.length) } : {}) }, true), pageOut: page };
   }
 }
 

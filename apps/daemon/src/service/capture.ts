@@ -6,7 +6,7 @@ import { Domain, DomainError, genericCompany } from "./domain.js";
 import { parseDeadline, splitList } from "../data/index.js";
 import { ingest } from "../data/index.js";
 import { httpContext } from "../data/index.js";
-import { articleText, extractNotice, noticeToListings, fetchArticle, loadImages } from "./extract.js";
+import { articleText, extractNotice, noticeToListings, fetchArticle, loadImages, POSTER_TEXT } from "./extract.js";
 import type { Listing } from "../data/index.js";
 import type { Llm } from "../llm.js";
 
@@ -91,7 +91,10 @@ export async function capture(domain: Domain, vault: string, input: CaptureInput
   let how: string;
   if (llm) {
     try {
-      const pics = text.trim().length < 600 && images.length ? await loadImages(images, ctx) : [];
+      const pics = text.trim().length < POSTER_TEXT && images.length ? await loadImages(images, ctx) : [];
+      // everything is on posters and none of them could be had: what is left is a title, and a title filed as a post
+      // looks like a notice that was read
+      if (images.length && !pics.length && text.trim().length < 200) return { captureId: id, campaignId: null, positionIds: [], note: "正文在图片上，图片没有取到，已保存原文未入库；稍后再抓一次" };
       const ex = await extractNotice(llm, text, input.url, title, pics);
       if (!ex.isRecruitment) return { captureId: id, campaignId: null, positionIds: [], note: "模型判断这不是招聘公告，已保存原文未入库" };
       if (input.companyName?.trim()) ex.company = input.companyName.trim();
