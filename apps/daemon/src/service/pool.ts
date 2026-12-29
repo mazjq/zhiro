@@ -1,5 +1,5 @@
 import type { Db } from "../db.js";
-import { maybeOpen, staleReason } from "./stale.js";
+import { EMPTY_FOR_DAYS, maybeOpen, staleReason } from "./stale.js";
 import { json } from "../db.js";
 import { aggregateSql } from "../data/index.js";
 import { loadExpectations, judge, statusRank, type ExpStatus, type Verdict } from "./expectations.js";
@@ -59,6 +59,25 @@ function postedDays(db: Db): Map<string, string> {
   return days.of;
 }
 
+/**
+ * The posts whose site has listed nothing for EMPTY_FOR_DAYS, with the day it last listed them: every subscription that
+ * listed the post reads its site well and finds no post at all (an empty answer closes nothing, data/sync.ts). A site
+ * that cannot be reached says nothing about its posts. Kept until the next pull, like postedDays.
+ */
+let emptied: { db: Db; pull: string; of: Map<string, string> } | null = null;
+function emptiedDays(db: Db): Map<string, string> {
+  const pull = String((db.prepare("select max(rowid) n from scan_run").get() as { n: number | null }).n);
+  if (emptied?.db !== db || emptied.pull !== pull) emptied = { db, pull, of: new Map((db.prepare(`with quiet as (
+      select s.config_id from (select distinct config_id from position_seen) s
+      where (select error from scan_run r where r.config_id = s.config_id order by started_at desc limit 1) like 'ZERO_POSTS%'
+        and not exists (select 1 from scan_run r where r.config_id = s.config_id and r.error = '' and r.started_at >= ?))
+    select s.position_id id, max(s.seen_at) at from position_seen s join position p on p.id = s.position_id where p.status = 'open'
+      and s.position_id in (select position_id from position_seen where config_id in (select config_id from quiet))
+    group by s.position_id having sum(s.config_id not in (select config_id from quiet)) = 0`)
+    .all(new Date(Date.now() - EMPTY_FOR_DAYS * 86400_000).toISOString()) as { id: string; at: string }[]).map((r) => [r.id, beijingDay(new Date(r.at))])) };
+  return emptied.of;
+}
+
 function build(db: Db, newWithinDays: number): Pick<NonNullable<typeof cache>, "rows" | "tagCounts"> {
   const campaigns = db.prepare("select c.*, co.name as company_name, co.type as company_type, co.aliases as company_aliases from campaign c join company co on co.id = c.company_id").all() as any[];
   const positions = db.prepare("select p.id, p.campaign_id, p.title, p.cities, p.status, p.watch_priority, p.created_at, p.closes_at, a.state as app_state, f.score as fit_score, f.verdict as fit_verdict from position p left join application a on a.position_id = p.id and a.state != 'cancelled' left join position_fit f on f.position_id = p.id").all() as any[];
@@ -79,7 +98,7 @@ function build(db: Db, newWithinDays: number): Pick<NonNullable<typeof cache>, "
   const recsByCompany = new Map<string, any[]>();
   for (const r of recs) (recsByCompany.get(r.company_id) ?? recsByCompany.set(r.company_id, []).get(r.company_id)!).push(r);
   const titleOf = new Map<string, string>(positions.map((p) => [p.id, p.title]));
-  const cohortOf = new Map<string, string>(campaigns.map((c) => [c.id, c.cohort ?? ""])), kindOf = new Map<string, string>(campaigns.map((c) => [c.id, c.kind])), posted = postedDays(db);
+  const cohortOf = new Map<string, string>(campaigns.map((c) => [c.id, c.cohort ?? ""])), kindOf = new Map<string, string>(campaigns.map((c) => [c.id, c.kind])), posted = postedDays(db), emptiedOn = emptiedDays(db);
   const today = beijingDay();
 
   const rows: Row[] = [];
@@ -119,7 +138,7 @@ function build(db: Db, newWithinDays: number): Pick<NonNullable<typeof cache>, "
       m.deadline = own ? resolvePost(p, dctx, twins) : resolved.get(rk) ?? resolved.set(rk, resolvePost(p, dctx)).get(rk)!;
       m.closesAt = m.deadline.date;
       // 过期信息: out of the everyday lists unless held (listPool) — only when every source of the post says so
-      const why = (m.rows as any[]).map((x) => staleReason({ title: x.title, status: x.status, kind: kindOf.get(x.campaign_id), posted: posted.get(x.id), deadline: m.deadline }, cohortOf.get(x.campaign_id) ?? "", today));
+      const why = (m.rows as any[]).map((x) => staleReason({ title: x.title, status: x.status, kind: kindOf.get(x.campaign_id), posted: posted.get(x.id), emptied: emptiedOn.get(x.id), deadline: m.deadline }, cohortOf.get(x.campaign_id) ?? "", today));
       m.stale = why.every(Boolean) ? why[0] : "";
       delete m.rows;
     }

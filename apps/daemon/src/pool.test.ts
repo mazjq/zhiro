@@ -10,6 +10,7 @@ import { ingest } from "./data/index.js";
 import type { Listing } from "./data/index.js";
 import { rerunAuto } from "./recommenders/index.js";
 import { officialTarget } from "./service/apply-run.js";
+import { poolDirty } from "./service/pool.js";
 import { withPurpose, recordUsage, usageSummary } from "./service/usage.js";
 
 // the daemon reruns the recommenders after a profile change in the background; tests wait for that run explicitly
@@ -516,6 +517,28 @@ describe("关注 → 准备申请", () => {
     expect(await watched()).toEqual([expect.objectContaining({ id, applicationState: null, applyUrl: expect.any(String) })]);
     await callTool("application.create", { positionId: id }, HUMAN, s);
     expect((await watched())[0].applicationState).toBe("draft");
+  });
+});
+
+describe("a site that lists nothing any more", () => {
+  it("its posts leave the lists after 14 days of empty answers; found by name, kept when held, back when listed again", async () => {
+    const { dir, domain, s } = setup(), ago = (d: number) => new Date(Date.now() - d * 86400_000).toISOString();
+    const pull = () => ingest(domain, dir, "moka", "moka-demo", [listing({ title: "控制算法工程师" }), listing({ title: "测试工程师", externalId: "2" })], { closeUnseen: true });
+    const titles = async (q: object = {}) => (poolDirty(), (await callTool("pool.list", q, HUMAN, s)) as any).items.flatMap((c: any) => c.positions.map((p: any) => p.title)).sort();
+    const answered = (error: string, at: string) => domain.db.prepare("insert into scan_run(id, source, config_id, started_at, finished_at, complete, found, new_positions, error, snapshot_path) values (?, 'moka', 'moka-demo', ?, ?, 0, 0, 0, ?, '')").run(at, at, at, error);
+    const both = ["控制算法工程师", "测试工程师"];
+    pull();
+    domain.db.prepare("update scan_run set started_at = ?").run(ago(20)); domain.db.prepare("update position_seen set seen_at = ?").run(ago(20));
+    answered("SITE_DOWN: ECONNRESET", ago(2));
+    expect(await titles()).toEqual(both); // not reached is not empty
+    answered("ZERO_POSTS: 官网读到了，但一个岗位都没有", ago(1));
+    expect(await titles()).toEqual([]);
+    expect(await titles({ query: "控制算法" })).toContain("控制算法工程师");
+    const id = ((await callTool("pool.list", { includeStale: true }, HUMAN, s)) as any).items[0].positions.find((p: any) => p.title === "测试工程师").id;
+    await callTool("position.watch", { positionId: id, priority: 1 }, HUMAN, s);
+    expect(await titles()).toEqual(["测试工程师"]);
+    pull();
+    expect(await titles()).toEqual(both);
   });
 });
 

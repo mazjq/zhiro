@@ -238,7 +238,7 @@ export default function Jobs({ go }: { go: (p: any) => void }) {
         <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="城市" className={`${input} w-24`} title="只看在这个城市的岗位" />
         <select value={sort} onChange={(e) => setSort(e.target.value)} className={input} title="薪资：来源数据里几乎没有（6.8 万个岗位只有 11 个写了），暂不能按薪资排">{SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
         {hasHard && <label className="text-xs text-ink-2 flex items-center gap-1" title="不符合硬性期望（城市 / 公司类型）或标了「不投」的公司默认不显示；待核实的一直显示"><input type="checkbox" checked={showFail} onChange={(e) => setShowFail(e.target.checked)} />含不符合期望的</label>}
-        <label className="text-xs text-ink-2 flex items-center gap-1" title="往届（标题写的是 26 届）、截止已过一周以上、源站已撤下、没写截止又录入很久（实习 120 天、其他 180 天）的岗位默认不显示；最后一种按名字搜得到；关注或申请过的照样显示"><input type="checkbox" checked={showStale} onChange={(e) => setShowStale(e.target.checked)} />含过期信息{!showStale && hiddenStale > 0 && <span className="text-ink-3">（隐藏了 {hiddenStale} 个）</span>}</label>
+        <label className="text-xs text-ink-2 flex items-center gap-1" title="往届（标题写的是 26 届）、截止已过一周以上、源站已撤下、没写截止又录入很久（实习 120 天、其他 180 天）、官网 14 天以上一个岗位都没列的岗位默认不显示；后两种按名字搜得到；关注或申请过的照样显示"><input type="checkbox" checked={showStale} onChange={(e) => setShowStale(e.target.checked)} />含过期信息{!showStale && hiddenStale > 0 && <span className="text-ink-3">（隐藏了 {hiddenStale} 个）</span>}</label>
         <span className="ml-auto text-xs text-ink-3">{total} 家公司</span>
       </div>
       {editing !== undefined && <PresetEditor key={editing?.id ?? "new"} preset={editing} onSaved={(n) => { setTag(n); loadTags(); }} onRemoved={() => { setEditing(undefined); setTag(""); loadTags(); }} onClose={() => setEditing(undefined)} />}

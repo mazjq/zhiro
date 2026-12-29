@@ -50,10 +50,11 @@ export async function loadImages(urls: string[], ctx: SourceContext, max = 12, m
   for (const u of urls) {
     if (out.length >= max) { if (stats) stats.failed++; break; }
     try {
-      const res = await guardedFetch(u, { headers: { ...(/\.qpic\.cn$/.test(new URL(u).hostname) ? { referer: "https://mp.weixin.qq.com/" } : {}), "user-agent": "Mozilla/5.0" }, signal: ctx.signal ?? AbortSignal.timeout(30_000) });
+      const get = async () => { const res = await guardedFetch(u, { headers: { ...(/\.qpic\.cn$/.test(new URL(u).hostname) ? { referer: "https://mp.weixin.qq.com/" } : {}), "user-agent": "Mozilla/5.0" }, signal: ctx.signal ?? AbortSignal.timeout(30_000) }); return { res, buf: Buffer.from(await res.arrayBuffer()) }; };
+      // WeChat's hosts drop a connection now and then, and one picture less can be the one with the posts on it
+      const { res, buf } = await get().catch(get).catch(get);
       const mime = res.headers.get("content-type")?.split(";")[0] ?? "";
       if (!res.ok || !/^image\/(png|jpeg|webp|gif)$/.test(mime)) { if (stats) stats.failed++; continue; }
-      const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length > maxBytes) { if (stats) stats.failed++; continue; }
       if (buf.length < 2_000) continue; // an icon or a divider: nothing to read, nothing missed
       const same = createHash("sha256").update(buf).digest("hex");

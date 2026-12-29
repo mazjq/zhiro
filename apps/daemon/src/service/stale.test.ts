@@ -1,6 +1,6 @@
 /** Which posts leave the everyday lists, and why (old cohort, a deadline long past, taken down). */
 import { describe, it, expect } from "vitest";
-import { staleReason, cohortYears } from "./stale.js";
+import { maybeOpen, staleReason, cohortYears } from "./stale.js";
 
 const T = "2026-10-22";
 describe("stale posts", () => {
@@ -31,5 +31,13 @@ describe("stale posts", () => {
     expect(why("校招", "2026-04-20", { date: "2026-12-31" })).toBe("");
     expect(why("校招", "2026-04-20", { date: null, source: { grade: "本人" } })).toBe(""); // the person said it is open
     expect(why("校招", undefined)).toBe("");
+  });
+  it("a post whose site has listed nothing since a day: out of the lists, whatever deadline it once had, and still found by name", () => {
+    const why = (deadline?: Parameters<typeof staleReason>[0]["deadline"]) => staleReason({ title: "控制算法工程师", emptied: "2026-10-01", deadline }, "2027届", T);
+    expect(why()).toBe("官网从 2026-10-01 以后没再列出任何岗位");
+    expect(why({ date: "2027-08-31", source: { grade: "官方" } })).toContain("2026-10-01");
+    expect(why({ date: "2027-08-31", source: { grade: "本人" } })).toBe("");
+    expect(maybeOpen(why())).toBe(true);
+    expect(maybeOpen("源站已撤下")).toBe(false);
   });
 });

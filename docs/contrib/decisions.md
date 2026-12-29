@@ -49,6 +49,9 @@ entries condense what still holds.
   subscription, `data/merge-tables.ts`): the first table's rows stay, later ones fill blanks and add what it lacks. Each
   table keeps its last good copy, used when it cannot be read or suddenly shrinks. Measured on three sheets of one
   season: subscribed one by one 24,891 batches with about 12,000 posts there twice, merged 16,072.
+- **D-38 · A site that answers with no post at all closes nothing, but after 14 days its posts leave the lists.** A search
+  by name still finds them, posts the person holds stay, and one later read that lists them brings them back. Measured
+  over three months: of 400 sites empty that long, 35 listed posts again. A site that cannot be reached is not empty.
 - **D-15 · A subscription that exists is always pulled**; failures are retried on schedule and shown, not silently
   dropped.
 - **D-16 · Ingest is incremental**: unchanged rows are only marked as seen; an unchanged table is not snapshotted again.

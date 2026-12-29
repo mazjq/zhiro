@@ -91,7 +91,7 @@ export async function capture(domain: Domain, vault: string, input: CaptureInput
   let how: string;
   if (llm) {
     try {
-      const pics = text.trim().length < POSTER_TEXT && images.length ? await loadImages(images, ctx) : [];
+      const stats = { failed: 0 }, pics = text.trim().length < POSTER_TEXT && images.length ? await loadImages(images, ctx, undefined, undefined, stats) : [];
       // everything is on posters and none of them could be had: what is left is a title, and a title filed as a post
       // looks like a notice that was read
       if (images.length && !pics.length && text.trim().length < 200) return { captureId: id, campaignId: null, positionIds: [], note: "正文在图片上，图片没有取到，已保存原文未入库；稍后再抓一次" };
@@ -100,7 +100,7 @@ export async function capture(domain: Domain, vault: string, input: CaptureInput
       if (input.companyName?.trim()) ex.company = input.companyName.trim();
       if (!ex.company) return { captureId: id, campaignId: null, positionIds: [], note: "未识别招聘主体，已保存原文，请手动补录" };
       listings = noticeToListings(ex, input.url, "capture");
-      how = `LLM 抽取${ex.notes ? "；" + ex.notes : ""}${ex.qrCodes?.length ? `；二维码 ${ex.qrCodes.length} 个` : ""}`;
+      how = `LLM 抽取${stats.failed ? `；有 ${stats.failed} 张图片没读到，岗位可能不全` : ""}${ex.notes ? "；" + ex.notes : ""}${ex.qrCodes?.length ? `；二维码 ${ex.qrCodes.length} 个` : ""}`;
     } catch (e: any) {
       if (e?.code === "MODEL_DELEGATED") throw e; // ADR-032: the answer comes later, from the agent
       if (e?.code === "BUDGET_DEFERRED") throw e; // the allowance is short: wait, never file a rough guess instead (budget/)
