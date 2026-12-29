@@ -745,7 +745,7 @@ async function callToolHere(name: string, input: unknown, actor: Actor, s: Servi
       finally { if (counted) externalInFlight--; }
       const action = recordAction(s, actorLabel(actor), name, inp, inverse(out), out, actor.turnId);
       audit(actorLabel(actor), true, `action ${action.id}`);
-      return { ...out, action, ...(inHarness ? { note: "已执行。用户要撤销时调 history.undo({ id: action.id })" } : {}) };
+      return { ...out, action, ...(inHarness ? { note: `${typeof out?.note === "string" && out.note ? `${out.note}\n` : ""}已执行。用户要撤销时调 history.undo({ id: action.id })` } : {}) }; // the tool's own word stays: 「没有取到图片」 is why nothing was filed
     }
     // the caller will expect to see its own write in the pool; position.watch keeps the pool cache current itself
     if (contract.effects.localWrite && name !== "position.watch") poolDirty();

@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { articleText, noticeToListings, type NoticeExtraction } from "./extract.js";
+import { describe, it, expect, vi } from "vitest";
+import { articleText, loadImages, noticeToListings, type NoticeExtraction } from "./extract.js";
 
 describe("extract", () => {
   it("pulls mp.weixin article text and title", () => {
@@ -21,6 +21,18 @@ describe("extract", () => {
       .toEqual(["https://mmecoa.qpic.cn/sz_mmecoa_jpg/a/640?wx_fmt=jpeg", "https://mmbiz.qpic.cn/mmbiz_png/b/640"]);
     expect(articleText("<body><script>window.picture_page_info_list = [{ cdn_url: 'https://mmecoa.qpic.cn/c/0?wx_fmt=jpeg&amp;x=1' }, { cdn_url: 'https://mmecoa.qpic.cn/c/0?wx_fmt=jpeg&amp;x=1' }]</script></body>", at).images)
       .toEqual(["https://mmecoa.qpic.cn/c/0?wx_fmt=jpeg&x=1"]);
+  });
+  it("asks again for a picture whose connection was dropped, and says how many it never had", async () => {
+    let asked = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("/gone")) throw new Error("ECONNRESET");
+      if (++asked < 3) throw new Error("ECONNRESET");
+      return new Response(Buffer.alloc(4000, 7), { headers: { "content-type": "image/webp" } });
+    });
+    try {
+      const stats = { failed: 0 }, pics = await loadImages(["https://1.1.1.1/a", "https://1.1.1.1/gone"], { log() {} } as any, undefined, undefined, stats);
+      expect([pics.length, asked, stats.failed]).toEqual([1, 3, 1]);
+    } finally { vi.unstubAllGlobals(); }
   });
   it("maps an extraction to listings with grade by publisher type", () => {
     const ex: NoticeExtraction = { isRecruitment: true, company: "示例研究院", publisherType: "高校就业网", cohort: "2027届", batch: "秋招", kind: "博士专项", deadlineText: "2026年10月20日", applyUrl: "https://hr.example.com/apply", cities: ["南京"], degreeReq: "博士", majorReq: "控制", positions: [{ title: "控制算法", cities: [], degreeReq: "", majorReq: "", jd: "做控制" }, { title: "仿真", cities: ["上海"], degreeReq: "硕士", majorReq: "", jd: "" }], notes: "有笔试" };
