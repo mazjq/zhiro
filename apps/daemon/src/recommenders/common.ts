@@ -30,13 +30,13 @@ export function loadContext(s: Services) {
   const edu = facts.filter((f) => f.kind === "education");
   const myLevel = Math.max(0, ...edu.map((f) => levelOf(f.data.degree)));
   const excludes = terms(facts.filter((f) => f.kind === "exclude").map((f) => f.data.keyword));
-  const rows = s.domain.db.prepare(`select p.id, p.campaign_id, p.closes_at, p.title, p.jd_text, p.cities, p.degree_req, p.major_req as p_major, c.company_id, c.degree_req as c_degree, c.major_req, c.cities as c_cities, c.source_kind
+  const rows = s.domain.db.prepare(`select p.id, p.campaign_id, p.closes_at, p.source_key, p.watch_priority, p.title, p.jd_text, p.cities, p.degree_req, p.major_req as p_major, c.company_id, c.degree_req as c_degree, c.major_req, c.cities as c_cities, c.source_kind
     from position p join campaign c on c.id = p.campaign_id
     where p.status != 'closed'`).all() as any[];
   // 「这个岗位还能投吗」 by the resolver (ADR-041): a later day the person set brings a post back, a post's own passed day
   // closes it, and the day is the local one. The same post elsewhere is found among these rows (none closed: no status
   // read) plus the closed posts the person still holds — not by reading every post a second time.
-  const held = () => s.domain.db.prepare(`select p.id, p.campaign_id, p.title, p.cities, p.status, p.watch_priority, p.closes_at, c.company_id, a.state as app_state
+  const held = () => s.domain.db.prepare(`select p.id, p.campaign_id, p.title, p.cities, p.status, p.watch_priority, p.closes_at, p.source_key, c.company_id, a.state as app_state
     from position p join campaign c on c.id = p.campaign_id left join application a on a.position_id = p.id and a.state != 'cancelled'
     where p.status = 'closed' and (p.watch_priority > 0 or a.id is not null)`).all() as any[];
   // every post not closed: the answer is kept for 机会缺口 and position.list until a deadline input changes

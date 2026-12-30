@@ -80,7 +80,7 @@ function emptiedDays(db: Db): Map<string, string> {
 
 function build(db: Db, newWithinDays: number): Pick<NonNullable<typeof cache>, "rows" | "tagCounts"> {
   const campaigns = db.prepare("select c.*, co.name as company_name, co.type as company_type, co.aliases as company_aliases from campaign c join company co on co.id = c.company_id").all() as any[];
-  const positions = db.prepare("select p.id, p.campaign_id, p.title, p.cities, p.status, p.watch_priority, p.created_at, p.closes_at, a.state as app_state, f.score as fit_score, f.verdict as fit_verdict from position p left join application a on a.position_id = p.id and a.state != 'cancelled' left join position_fit f on f.position_id = p.id").all() as any[];
+  const positions = db.prepare("select p.id, p.campaign_id, p.title, p.cities, p.status, p.watch_priority, p.created_at, p.closes_at, p.source_key, a.state as app_state, f.score as fit_score, f.verdict as fit_verdict from position p left join application a on a.position_id = p.id and a.state != 'cancelled' left join position_fit f on f.position_id = p.id").all() as any[];
   const recs = db.prepare("select * from recommendation order by score desc").all() as any[];
   const newSince = new Date(Date.now() - newWithinDays * 86400_000).toISOString();
   const dctx = loadContext(db), resolved = new Map<string, Resolution>();

@@ -69,6 +69,17 @@ describe("「同一岗位」：岗位池的分组规则（现状，抽出后岗�
     expect(ctrl()[0].cities.sort()).toEqual(["北京", "深圳"].sort());
     expect(ctrl()[0].watched).toBe(true);
   });
+  it("only posts with the site's own ids are told apart by city: a sheet's two spellings are one post, and its line gives way to the site's; one the person holds keeps its own line", async () => {
+    const { dir, domain, db, s } = setup();
+    const sheet = (title: string, id: string, locations: string[]) => listing({ company: "示例电子", title, externalId: `t#${id}`, grade: "聚合", locations });
+    ingest(domain, dir, "moka", "m1", [listing({ company: "示例电子", externalId: "j0", locations: ["江苏省 南京市"] }), listing({ company: "示例电子", externalId: "j1", locations: ["上海市"] })]);
+    ingest(domain, dir, "feishu-base", "f1", [sheet("IE工程师", "1", ["东莞"]), sheet("IE 工程师", "2", ["武汉"]), sheet("控制算法工程师", "3", ["上海", "杭州"])]);
+    const lines = async (t: string) => (await company(s, "示例电子")).positions.filter((p: any) => p.title.replace(/ /g, "") === t).map((p: any) => p.cities.join()).sort();
+    expect(await lines("IE工程师")).toEqual(["东莞,武汉"]);
+    expect(await lines("控制算法工程师")).toEqual(["上海市", "江苏省 南京市"]);
+    await callTool("position.watch", { positionId: postId(db, "控制算法工程师", "杭州"), priority: 2 }, HUMAN, s);
+    expect(await lines("控制算法工程师")).toEqual(["上海,杭州", "上海市", "江苏省 南京市"].sort());
+  });
 });
 
 describe("「同一岗位」：工具答复按岗位池的分组找同一岗位", () => {
